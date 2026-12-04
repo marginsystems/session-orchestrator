@@ -2,6 +2,8 @@
 
 A local-only, retro pixel-art "agent office" for your Claude Code sessions.
 
+If session-orchestrator is useful to you, please [star the repository](https://github.com/marginsystems/session-orchestrator): it helps other developers find it.
+
 ![Session Orchestrator: floors of pixel critters at their desks, the Boss Office on top](docs/office.gif)
 
 <!-- The recording lives at docs/office.gif. Record the office in demo mode (index.html?demo=1&onboarding=0, around 1280x720, 10 to 20 seconds, under 5 MB) so no real project names appear, and replace that one file. -->
