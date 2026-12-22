@@ -17,10 +17,11 @@ function setup(sessions = [{ ...base }, { ...other }]) {
   const seenFile = join(dir, 'seen.json');
   const calls = new Array(), sent = new Array(), asked = new Array(), focused = new Array();
   const time = { now: NOW };
-  const history = new Array();
+  const history = new Array(), refused = new Array();
   const make = () => createBridge({
     user: 'U1', channel: 'C1', stateFile: join(dir, 'state.json'),
     slack: async (method, params) => {
+      if (method === 'chat.postMessage' && refused.length) throw new Error(refused.shift());
       calls.push({ method, ...params });
       return method === 'conversations.history' ? { ok: true, messages: history } : { ok: true, ts: String(calls.length) + '.000' };
     },
@@ -38,7 +39,7 @@ function setup(sessions = [{ ...base }, { ...other }]) {
   const posts = () => calls.filter((c) => c.method === 'chat.postMessage');
   const last = () => posts()[posts().length - 1];
   const said = () => last().blocks[0].text;
-  return { bridge, make, type, posts, last, said, sent, asked, focused, calls, time, sessions, history };
+  return { bridge, make, type, posts, last, said, sent, asked, focused, calls, time, sessions, history, refused };
 }
 
 test('parseCommand knows the short words and passes the rest on', () => {
@@ -122,6 +123,27 @@ test('drop hides an item until it says something new', async () => {
   t.sessions[0].since += 5000;
   await t.type('next');
   assert.match(t.said(), /Tidy the parser/);
+});
+
+test('an answer Slack refuses is tried again and does not hold up the others', async () => {
+  const t = setup();
+  await t.type('open fence');
+  await t.type('A');
+  await t.type('open parser');
+  await t.type('B');
+  Object.assign(t.sessions[1], { state: 'done', needsYou: false, body: 'Fence done.', since: t.time.now + 1000 });
+  Object.assign(t.sessions[0], { state: 'done', needsYou: false, body: 'Parser done.', since: t.time.now + 1000 });
+  const before = t.posts().length;
+  t.refused.push('chat.postMessage: internal_error');
+  await t.bridge.follow();
+  assert.equal(t.posts().length, before + 1);
+  assert.match(t.said(), /Parser done/);
+  assert.equal(t.bridge.following(), 1);
+  await t.bridge.follow();
+  await t.bridge.follow();
+  assert.equal(t.posts().length, before + 2);
+  assert.match(t.said(), /Fence done/);
+  assert.equal(t.bridge.following(), 0);
 });
 
 test('the answer of a session comes back once, where it was asked', async () => {
