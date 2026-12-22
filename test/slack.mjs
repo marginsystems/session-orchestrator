@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBridge } from '../lib/slack-bridge.mjs';
 import { readDelivery } from '../lib/claude-cli.mjs';
+import { parseFrame } from '../lib/slack-api.mjs';
 import { clip, findByWords, formatItem, formatStatus, parseCommand } from '../lib/slack-text.mjs';
 import { markSeen, readSeen } from '../lib/seen.mjs';
 
@@ -143,6 +144,20 @@ test('commands behind a slow one survive a restart, and the slow one is not repe
   await again.catchUp();
   await again.catchUp();
   assert.deepEqual(t.sent, [['Paint the fence', 'slow one'], ['Paint the fence', 'in the thread']]);
+});
+
+test('text with no session on screen says it was taken as a question', async () => {
+  const t = setup();
+  await t.type('ship it');
+  assert.match(t.said(), /^This did not go to a session[\s\S]*An answer$/);
+  await t.type('? what broke');
+  assert.equal(t.said(), 'An answer');
+  assert.deepEqual(t.sent, []);
+});
+
+test('a broken frame from Slack is skipped', () => {
+  assert.deepEqual(parseFrame('{"type":"hello"}'), { type: 'hello' });
+  for (const bad of ['', 'not json', 'null', '{"type":']) assert.deepEqual(parseFrame(bad), {});
 });
 
 test('a delivered message is not called failed when Slack refuses the confirmation', async () => {

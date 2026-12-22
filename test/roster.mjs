@@ -1,5 +1,6 @@
 import { test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -139,6 +140,25 @@ test('a drop outlives the weeks, and the marks on disk stay bounded', () => {
   markSeen({ uuid: 'new', since: 1 }, { file, now: 5000 });
   assert.equal(readSeen(file).size, 501);
   assert.equal(isDropped(old, readSeen(file)), true);
+});
+
+test('programs marking sessions at the same moment keep each other\'s marks', async () => {
+  const file = join(scratch(), 'seen.json');
+  const code = `import { markSeen } from ${JSON.stringify(new URL('../lib/seen.mjs', import.meta.url).href)};
+const [, file, who] = process.argv;
+for (let n = 0; n < 40; n++) markSeen({ uuid: who + n, since: 1 }, { file, dropped: true });`;
+  await Promise.all(['a', 'b', 'c', 'd', 'e'].map((who) => promisify(execFile)(process.execPath, ['--input-type=module', '-e', code, file, who])));
+  assert.equal(readSeen(file).size, 200);
+});
+
+test('a lock left behind by a crash does not block the next write', () => {
+  const file = join(scratch(), 'seen.json');
+  mkdirSync(file + '.lock');
+  markSeen({ uuid: 'a', since: 1 }, { file });
+  const start = Date.now();
+  markSeen({ uuid: 'b', since: 1 }, { file });
+  assert.ok(Date.now() - start < 500);
+  assert.equal(readSeen(file).size, 2);
 });
 
 test('sessions without a folder share one floor', () => {

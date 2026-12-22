@@ -100,7 +100,6 @@ function writeFocus(item) {
 }
 
 async function run() {
-  if (typeof WebSocket === 'undefined') fail('The Slack bridge needs Node 22 or newer.');
   const env = readEnv();
   const slack = (method, params) => slackCall(env.SLACK_BOT_TOKEN, method, params);
   const bridge = createBridge({
@@ -126,6 +125,7 @@ async function run() {
   setInterval(() => { if (bridge.following()) bridge.follow(); }, FOLLOW_TICK_MS);
 }
 
-if (flag('--install')) await install();
-else if (flag('--uninstall')) uninstall();
+if (flag('--uninstall')) uninstall();
+else if (typeof WebSocket === 'undefined') fail('The Slack bridge needs Node 22 or newer.');
+else if (flag('--install')) await install();
 else await run();
