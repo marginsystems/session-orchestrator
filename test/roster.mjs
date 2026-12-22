@@ -124,6 +124,19 @@ test('pickNext goes round, and a drop lasts until the session says something new
   assert.equal(next(), 'a');
 });
 
+test('a drop outlives the weeks, and the marks on disk stay bounded', () => {
+  const file = join(scratch(), 'seen.json');
+  const old = { uuid: 'old', since: 1 };
+  markSeen(old, { file, now: 1000, dropped: true });
+  markSeen({ uuid: 'later', since: 1 }, { file, now: 1000 + 60 * 24 * 3600 * 1000 });
+  assert.equal(isDropped(old, readSeen(file)), true);
+  writeFileSync(file, JSON.stringify({ items: Array.from({ length: 900 }, (_, n) => ({ sessionId: 's' + n, since: 1, shownAt: n, dropped: true })) }));
+  markSeen({ uuid: 'new', since: 1 }, { file, now: 5000 });
+  const kept = readSeen(file);
+  assert.equal(kept.size, 500);
+  assert.ok(kept.has('new') && kept.has('s899') && !kept.has('s0'));
+});
+
 test('sessions without a folder share one floor', () => {
   const root = roomRoot('/apps/Claude/scratch-workspaces/one/two/scratch-x');
   assert.equal(root, roomRoot('/apps/Claude/scratch-workspaces/three'));
