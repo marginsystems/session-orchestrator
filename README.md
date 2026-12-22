@@ -19,7 +19,7 @@ Everything on screen reflects something that really happens:
 - A new session starts: a desk drops in on the project's floor, a dust puff, and the new critter rides up from the Lobby and sits. A brand-new project gets a new floor that slides in.
 - `next` (see below): the front of the line gets waved through by the secretary and walks into the Boss Office.
 
-Nothing leaves your machine. See [Privacy](#privacy).
+Nothing leaves your machine unless you set up the optional [Slack bridge](#slack-from-your-phone). See [Privacy](#privacy).
 
 ## Install
 
@@ -66,7 +66,7 @@ node scan.mjs --ensure        # starts the server in the background if it is not
 
 Flags: `--port <n>`, `--anonymize-rooms` (rooms become Room A, B, C, for screen recordings), `--show-titles` (shows session titles as name tags above the critters), `--max <n>` (agent cap, default 80; at most 24 agents per room and 12 rooms).
 
-Floors are named after the GitHub repository, or the folder when there is no remote. Session titles are hidden unless you opt in.
+Floors are named after the GitHub repository, or the folder when there is no remote. Sessions started without a folder share one floor, `No folder`. Session titles are hidden unless you opt in.
 
 ## Settings
 
@@ -103,6 +103,57 @@ Run `/orchestrate` in one session to make it the orchestrator; running it in ano
 
 When the queue has nothing for you, `/next` checks in with an idle session instead: the one asleep longest on the highest-priority floor that has not been asked in the last 24 hours (on-air floors only in streamer mode). A session qualifies only if it has a matching desktop-session record with a title; without one, `/next` reports only that the queue is empty or nothing is on air, with no check-in. It asks the session what is next and whether it can be closed out, the answer comes back to the orchestrator, and you choose: close it out, go ahead with its next step, or leave it. The orchestrator records each check-in in `~/.session-orchestrator/checkins.json`.
 
+### Without an orchestrator
+
+No session has to keep the queue. Ask your sessions (for example in your `CLAUDE.md`) to end every turn with one line, and `/next` works from what they say:
+
+```
+STATUS: <state> - <one short line>
+```
+
+`needs-you` puts a session in the line with that sentence as its question. Other words (`waiting`, `done`, `idle`) are shown as they are and never queue. `/next` goes round the line, the item you have not seen longest first. `node scan.mjs --drop <session id>` hides one until that session says something new. What you have seen is kept in `~/.session-orchestrator/seen.json`.
+
+## Slack, from your phone
+
+An optional bridge puts the same queue in one private Slack channel. It runs on your computer and connects out to Slack, so there is no server, no public address and nothing to open in your router. The computer has to be awake.
+
+| You type | You get |
+| --- | --- |
+| `next` | The next session that needs you, with its question. Again to skip it. |
+| `status` | What needs you, what is waiting on something else, and how many are working. |
+| `drop` | The item on screen is hidden until that session says something new. |
+| `open <words>` | Any running session, by its title. |
+| `? <question>` | An answer from Claude about all your sessions. |
+| anything else | Sent to the session on screen. Its answer comes back when it is done. |
+
+A reply in a thread goes to the session that thread is about. When no session has been on screen for an hour, plain text is treated as a question. The bridge never posts on its own: you ask, or a session you wrote to answers.
+
+Every item has an **Open in Claude** link when Remote Control is on for that session. Use it for what Slack cannot do:
+
+- Approving a tool call. Only the app can.
+- A session in bypass permissions mode. Claude Code holds messages from a session in another permission mode, so the bridge does not try.
+- A decision the session must hear from you in person. What you type in Slack reaches it as a message passed on by another Claude session, and Claude does not take that as your approval of something it needs permission for.
+
+### Set it up
+
+You need Node 22 or newer, macOS for `--install`, and the `claude` command signed in.
+
+1. At https://api.slack.com/apps choose **Create New App**, then **Paste a manifest**, and paste [docs/slack-manifest.json](docs/slack-manifest.json). It asks for three permissions: read messages in private channels it is invited to, post, and react.
+2. Under **Basic Information**, generate an app-level token with the `connections:write` scope. Under **Install App**, install it and copy the bot token.
+3. Create a private channel with only you in it and type `/invite @session-orchestrator`.
+4. Write `~/.session-orchestrator/slack.env` and run `chmod 600` on it. The bridge refuses a file other users can read.
+
+```
+SLACK_APP_TOKEN=xapp-...
+SLACK_BOT_TOKEN=xoxb-...
+SLACK_CHANNEL=C...
+SLACK_USER=U...
+```
+
+5. From a clone of this repository, run `node slack.mjs --install`. It copies the bridge to `~/.session-orchestrator/slack-app` and keeps it running with a launch agent. Run it again after an update. `node slack.mjs --hello` posts a first message, `node slack.mjs --uninstall` stops it, and plain `node slack.mjs` runs it in the terminal.
+
+`SLACK_USER` is your own member id: messages from anyone else, from bots and from other channels are ignored. Optional keys: `CLAUDE_BIN` (path of the `claude` command) and `SLACK_ASK_MODEL` (model for `?` questions, default `sonnet`). Messages you wrote while the computer was asleep are not acted on later than ten minutes; the bridge says so instead.
+
 ## The `next` contract
 
 An orchestrator session (or anything else) writes `~/.session-orchestrator/focus.json` when you want a session brought to the boss:
@@ -121,7 +172,7 @@ The waiting room is the orchestrator's queue. The orchestrator writes it to `~/.
 
 `orchestrator` is the orchestrator session's own id: prompts typed there do not send the boss out of his office.
 
-Every item stands in the waiting room in that order, front first, so a long queue is a crowded room: queued sessions that are on screen walk up from their desks, and items without a session (or whose session is not on screen) stand there as guests. `state.json` gives the full line in `line`, an agent id or `null` per item. `scan.mjs` only reads the file. A missing file or one older than 24 hours means an empty waiting room. `state.json` lists the queued agents in `queue` and the total number of items in `queue.json`, including items without a session, in `queueSize`.
+Every item stands in the waiting room in that order, front first, so a long queue is a crowded room: queued sessions that are on screen walk up from their desks, and items without a session (or whose session is not on screen) stand there as guests. `state.json` gives the full line in `line`, an agent id or `null` per item. `scan.mjs` only reads the file. When the file is missing or older than 24 hours, nobody is keeping a queue, so the line is built from the running sessions themselves: every session that waits for an approval, and every idle session whose last message ends with a `STATUS: needs-you` line, by floor priority and then oldest first. `state.json` lists the queued agents in `queue` and the total number of items in `queue.json`, including items without a session, in `queueSize`.
 
 ## state.json
 
@@ -147,14 +198,15 @@ Every item stands in the waiting room in that order, front first, so a long queu
 
 ## Privacy
 
-- No network calls. The server binds to 127.0.0.1 only, rejects other Host headers, and the page loads no external resource. Zero npm dependencies; Node built-ins only.
-- Everything under `~/.claude` and the Claude desktop session metadata is only read, never written. The only file this tool writes is `~/.session-orchestrator/settings.json`.
+- No network calls from the office. The server binds to 127.0.0.1 only, rejects other Host headers, and the page loads no external resource. Zero npm dependencies; Node built-ins only.
+- Everything under `~/.claude` and the Claude desktop session metadata is only read, never written. This tool writes only in `~/.session-orchestrator`: `settings.json`, and `seen.json` for what `/next` has shown you.
 - Transcript content, file paths, branch names and message text are never emitted. Agents get names derived from a hash of the session id, and ids in `state.json` are hashes too. Session titles appear only if you turn them on. Speech bubbles come from a fixed generic set.
+- The Slack bridge is off until you create its token file. Once on, it sends to your channel what you ask for: session titles, project names and the last message of a session. Messages to sessions and `?` questions go through your own `claude` command. It logs connection problems, never message text. A message that is waiting its turn is kept in `~/.session-orchestrator/slack-state.json`, readable only by you, until the bridge starts on it. Sessions on off-air floors stay out of Slack while streamer mode is on.
 - The demo uses generic names only.
 
 ## How state is detected
 
-Sessions are the ones your Claude Code sidebar lists: when the Claude desktop app's session metadata exists, the office shows the sessions of the account you used most recently that are not archived, whatever their age; other accounts and archived sessions are left out. Without that metadata (terminal only), it shows transcripts changed in the last 7 days. For each shown transcript in `~/.claude/projects/<slug>/<uuid>.jsonl`, the tail of the file gives the working directory and the last conversation entry. A session is `working` if the file changed within 30 seconds, or its last entry is a tool call or a user prompt with no reply yet (up to 2 minutes). A session in the orchestrator's queue is `waiting`; anything else is `idle`, and idle for 30 minutes shows the sleepy "z". The permission mode comes from the desktop session metadata. A session that is not in bypass permissions mode and whose last entry is a tool call older than 15 seconds is shown as waiting for an approval (`approval: true` in `state.json`, never asleep), except scheduled-routine runs, which nobody can approve; `perm` is `bypass` or `auto` when it runs in those modes. Cross-session messages are found as `<cross-session-message from-session="local_...">` turns in the recipient transcript; the sender id is mapped to a transcript through the Claude desktop session metadata, and an unmapped sender walks in from the lobby as a visitor.
+Sessions are the ones your Claude Code sidebar lists: when the Claude desktop app's session metadata exists, the office shows the sessions of the account you used most recently that are not archived, whatever their age; other accounts and archived sessions are left out. Without that metadata (terminal only), it shows transcripts changed in the last 7 days. For each shown transcript in `~/.claude/projects/<slug>/<uuid>.jsonl`, the tail of the file gives the working directory and the last conversation entry. Claude Code records the live status of every running session in `~/.claude/sessions`, and that status wins: `busy` is `working`, `waiting` is waiting for an approval, `idle` is `idle`. The rest of this paragraph is the fallback for versions that do not record it. A session is `working` if the file changed within 30 seconds, or its last entry is a tool call or a user prompt with no reply yet (up to 2 minutes). A session in the orchestrator's queue is `waiting`; anything else is `idle`, and idle for 30 minutes shows the sleepy "z". The permission mode comes from the desktop session metadata. A session that is not in bypass permissions mode and whose last entry is a tool call older than 15 seconds is shown as waiting for an approval (`approval: true` in `state.json`, never asleep), except scheduled-routine runs, which nobody can approve; `perm` is `bypass` or `auto` when it runs in those modes. Cross-session messages are found as `<cross-session-message from-session="local_...">` turns in the recipient transcript; the sender id is mapped to a transcript through the Claude desktop session metadata, and an unmapped sender walks in from the lobby as a visitor.
 
 ## Known limits
 
@@ -163,10 +215,11 @@ Sessions are the ones your Claude Code sidebar lists: when the Claude desktop ap
 - At most 80 agents, 24 per floor and 12 floors are shown (`--max` raises the agent cap only). Without the desktop app's session metadata, only transcripts changed in the last 7 days count.
 - The office is a browser tab on `127.0.0.1:7777`; `/office` always uses that port. There is no in-app pane yet.
 - No sound yet.
+- The Slack bridge does not see thread replies written while the computer was asleep, and it cannot tell two running sessions with the same name apart, so it does not message those.
 
 ## Code layout
 
-`scan.mjs` is the server and `lib/` holds its helpers. `index.html` holds the markup and styles; the page code lives in `office/*.js`, classic scripts loaded in this order:
+`scan.mjs` is the server, `slack.mjs` is the optional Slack bridge, and `lib/` holds their helpers (`lib/slack-*.mjs` and `lib/claude-cli.mjs` belong to the bridge only). `index.html` holds the markup and styles; the page code lives in `office/*.js`, classic scripts loaded in this order:
 
 - `base.js`: query params, constants, palette, math and random helpers, pixel fonts and text drawing, the typed lookups (`elementById`, `canvasById`, `context2d`) and the `TYPE_ONLY` type-example constant.
 - `sprites.js`: critter sprite data and the head and body canvases.
@@ -184,7 +237,7 @@ Sessions are the ones your Claude Code sidebar lists: when the Claude desktop ap
 
 ## Tests
 
-The app itself has no runtime dependencies. `npm install` installs dev tools only (ESLint and TypeScript); `npm run check` runs lint, typecheck (the server and the page scripts) and the dependency-free unit tests (`node --test test/unit.mjs`).
+The app itself has no runtime dependencies. `npm install` installs dev tools only (ESLint and TypeScript); `npm run check` runs lint, typecheck (the server and the page scripts) and the dependency-free unit tests (`test/unit.mjs`, `test/roster.mjs` and `test/slack.mjs`).
 
 `test/check.mjs` is a dev-only Playwright script and not a dependency of the app. Install Playwright in a scratch directory outside the repo and run:
 
