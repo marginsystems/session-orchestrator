@@ -133,8 +133,12 @@ test('a drop outlives the weeks, and the marks on disk stay bounded', () => {
   writeFileSync(file, JSON.stringify({ items: Array.from({ length: 900 }, (_, n) => ({ sessionId: 's' + n, since: 1, shownAt: n, dropped: true })) }));
   markSeen({ uuid: 'new', since: 1 }, { file, now: 5000 });
   const kept = readSeen(file);
-  assert.equal(kept.size, 500);
+  assert.equal(kept.size, 501);
   assert.ok(kept.has('new') && kept.has('s899') && !kept.has('s0'));
+  writeFileSync(file, JSON.stringify({ items: Array.from({ length: 900 }, (_, n) => ({ sessionId: n ? 's' + n : 'old', since: 1, shownAt: n, dropped: n === 0 })) }));
+  markSeen({ uuid: 'new', since: 1 }, { file, now: 5000 });
+  assert.equal(readSeen(file).size, 501);
+  assert.equal(isDropped(old, readSeen(file)), true);
 });
 
 test('sessions without a folder share one floor', () => {
