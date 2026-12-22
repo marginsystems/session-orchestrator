@@ -201,7 +201,7 @@ Every item stands in the waiting room in that order, front first, so a long queu
 - No network calls from the office. The server binds to 127.0.0.1 only, rejects other Host headers, and the page loads no external resource. Zero npm dependencies; Node built-ins only.
 - Everything under `~/.claude` and the Claude desktop session metadata is only read, never written. This tool writes only in `~/.session-orchestrator`: `settings.json`, and `seen.json` for what `/next` has shown you.
 - Transcript content, file paths, branch names and message text are never emitted. Agents get names derived from a hash of the session id, and ids in `state.json` are hashes too. Session titles appear only if you turn them on. Speech bubbles come from a fixed generic set.
-- The Slack bridge is off until you create its token file. Once on, it sends to your channel what you ask for: session titles, project names and the last message of a session. Messages to sessions and `?` questions go through your own `claude` command. It logs connection problems, never message text. Sessions on off-air floors stay out of Slack while streamer mode is on.
+- The Slack bridge is off until you create its token file. Once on, it sends to your channel what you ask for: session titles, project names and the last message of a session. Messages to sessions and `?` questions go through your own `claude` command. It logs connection problems, never message text. A message that is waiting its turn is kept in `~/.session-orchestrator/slack-state.json`, readable only by you, until the bridge starts on it. Sessions on off-air floors stay out of Slack while streamer mode is on.
 - The demo uses generic names only.
 
 ## How state is detected

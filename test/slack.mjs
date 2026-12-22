@@ -19,6 +19,7 @@ function setup(sessions = [{ ...base }, { ...other }]) {
   const calls = new Array(), sent = new Array(), asked = new Array(), focused = new Array();
   const time = { now: NOW };
   const history = new Array(), refused = new Array();
+  const hold = { until: Promise.resolve() };
   const make = () => createBridge({
     user: 'U1', channel: 'C1', stateFile: join(dir, 'state.json'),
     slack: async (method, params) => {
@@ -32,7 +33,7 @@ function setup(sessions = [{ ...base }, { ...other }]) {
     readSeen: () => readSeen(seenFile),
     markSeen: (item, o) => markSeen(item, { ...o, file: seenFile, now: time.now++ }),
     focus: (item) => focused.push(item.local),
-    send: async (name, text) => { sent.push([name, text]); return { ok: true, exact: true }; },
+    send: async (name, text) => { sent.push([name, text]); await hold.until; return { ok: true, exact: true }; },
     ask: async (text) => { asked.push(text); return 'An answer'; },
     log: () => {}, clock: () => time.now,
   });
@@ -42,7 +43,7 @@ function setup(sessions = [{ ...base }, { ...other }]) {
   const posts = () => calls.filter((c) => c.method === 'chat.postMessage');
   const last = () => posts()[posts().length - 1];
   const said = () => last().blocks[0].text;
-  return { bridge, make, type, posts, last, said, sent, asked, focused, calls, time, sessions, history, refused };
+  return { bridge, make, type, posts, last, said, sent, asked, focused, calls, time, sessions, history, refused, hold };
 }
 
 test('parseCommand knows the short words and passes the rest on', () => {
@@ -126,6 +127,22 @@ test('drop hides an item until it says something new', async () => {
   t.sessions[0].since += 5000;
   await t.type('next');
   assert.match(t.said(), /Tidy the parser/);
+});
+
+test('commands behind a slow one survive a restart, and the slow one is not repeated', async () => {
+  const t = setup();
+  await t.type('open fence');
+  const thread = String(t.calls.findIndex((c) => c.method === 'chat.postMessage') + 1) + '.000';
+  t.hold.until = new Promise(() => {});
+  t.type('slow one');
+  t.type('in the thread', { thread_ts: thread });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(t.sent, [['Paint the fence', 'slow one']]);
+  t.hold.until = Promise.resolve();
+  const again = t.make();
+  await again.catchUp();
+  await again.catchUp();
+  assert.deepEqual(t.sent, [['Paint the fence', 'slow one'], ['Paint the fence', 'in the thread']]);
 });
 
 test('a delivered message is not called failed when Slack refuses the confirmation', async () => {
