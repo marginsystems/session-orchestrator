@@ -10,13 +10,13 @@ Lint and type directives (`eslint-disable`, `@ts-check`, `@ts-expect-error`), a 
 
 ## Zero runtime dependencies
 
-The app (`scan.mjs`, `lib/`, `index.html` and `office/*.js`) imports only `node:` built-ins and loads no external resource: no CDN, no font, no analytics.
+The app (`scan.mjs`, `slack.mjs`, `lib/`, `index.html` and `office/*.js`) imports only `node:` built-ins and loads no external resource: no CDN, no font, no analytics.
 
 `devDependencies` in `package.json` are for tooling only. Never add Playwright to `package.json`; `test/check.mjs` loads it from `PW_DIR`, outside the repo.
 
 ## Local-only and privacy
 
-The server binds to 127.0.0.1 and makes no network calls.
+The server (`scan.mjs`) binds to 127.0.0.1 and makes no network calls. The Slack bridge (`slack.mjs`) is the one exception: a separate process that nothing else starts or imports, off until the user creates `~/.session-orchestrator/slack.env`, and it talks to Slack only. Keep it that way. Tokens, channel ids and user ids live in that file, never in the repository, a test, an issue or a log line.
 
 Never commit, and never put in an issue or PR: real paths, user names, session ids, transcript text, or screenshots of real data. Tests and the demo use generic made-up names.
 
@@ -50,4 +50,4 @@ PW_DIR=<scratch dir with playwright> SHOTS=<scratch dir> node test/check.mjs
 
 `claude plugin update` compares only the `version` in `.claude-plugin/plugin.json`. A merged commit with the same version reports "already at the latest version" and the cache keeps the old commit.
 
-Bump the patch version in any PR that changes what users run: `scan.mjs`, `lib/`, `index.html`, page scripts, `skills/`, or the plugin manifests.
+Bump the patch version in any PR that changes what users run: `scan.mjs`, `slack.mjs`, `lib/`, `index.html`, page scripts, `skills/`, or the plugin manifests.

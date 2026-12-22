@@ -1,2 +1,3 @@
 test/shots/
 node_modules/
+slack.env
