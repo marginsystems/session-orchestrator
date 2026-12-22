@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createBridge } from '../lib/slack-bridge.mjs';
@@ -23,7 +24,9 @@ function setup(sessions = [{ ...base }, { ...other }]) {
     slack: async (method, params) => {
       if (method === 'chat.postMessage' && refused.length) throw new Error(refused.shift());
       calls.push({ method, ...params });
-      return method === 'conversations.history' ? { ok: true, messages: history } : { ok: true, ts: String(calls.length) + '.000' };
+      if (method !== 'conversations.history') return { ok: true, ts: String(calls.length) + '.000' };
+      const from = Number(params.cursor || 0), to = from + Number(params.limit);
+      return { ok: true, messages: history.slice(from, to), response_metadata: { next_cursor: to < history.length ? String(to) : '' } };
     },
     sessions: () => sessions,
     readSeen: () => readSeen(seenFile),
@@ -123,6 +126,50 @@ test('drop hides an item until it says something new', async () => {
   t.sessions[0].since += 5000;
   await t.type('next');
   assert.match(t.said(), /Tidy the parser/);
+});
+
+test('a delivered message is not called failed when Slack refuses the confirmation', async () => {
+  const t = setup();
+  await t.type('open fence');
+  const before = t.posts().length;
+  t.refused.push('chat.postMessage: ratelimited');
+  await t.type('blue');
+  assert.deepEqual(t.sent, [['Paint the fence', 'blue']]);
+  assert.equal(t.posts().length, before);
+  assert.equal(t.bridge.following(), 1);
+});
+
+test('a message buried under a long history is still found', async () => {
+  const t = setup();
+  await t.bridge.catchUp();
+  const at = (n) => (t.time.now / 1000 + n / 1000).toFixed(6);
+  t.history.push(...Array.from({ length: 450 }, (_, n) => ({ type: 'message', bot_id: 'B1', user: 'U9', text: 'noise', ts: at(900 - n) })));
+  t.history.push({ type: 'message', user: 'U1', text: 'open fence', ts: at(2) }, { type: 'message', user: 'U1', text: 'help', ts: at(1) });
+  await t.bridge.catchUp();
+  assert.equal(t.calls.filter((c) => c.method === 'conversations.history').length, 3);
+  assert.equal(t.posts().length, 2);
+  assert.match(t.said(), /Paint the fence/);
+});
+
+test('a message Claude delivered before it was cut off counts as sent', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'so-claude-'));
+  const bin = join(dir, 'claude'), cli = new URL('../lib/claude-cli.mjs', import.meta.url).href;
+  const script = (receipt) => `#!${process.execPath}
+let input = '';
+process.stdin.on('data', (d) => { input += d; }).on('end', () => {
+  const call = JSON.parse(input.split('\\n').find((l) => l.startsWith('{')));
+  console.log(JSON.stringify({ message: { content: [{ type: 'tool_use', id: 't', name: 'SendMessage', input: call }] } }));
+  ${receipt ? `console.log(JSON.stringify({ message: { content: [{ type: 'tool_result', tool_use_id: 't', content: '{"success":true}' }] } }));` : ''}
+  process.exitCode = 1;
+});
+`;
+  const send = (receipt) => {
+    writeFileSync(bin, script(receipt), { mode: 0o700 });
+    const code = `import { sendToSession } from ${JSON.stringify(cli)}; console.log(JSON.stringify(await sendToSession('A', 'hi').catch((e) => e.message)));`;
+    return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, HOME: dir, CLAUDE_BIN: bin }, encoding: 'utf8' }));
+  };
+  assert.deepEqual(send(true), { ok: true, exact: true, stray: false });
+  assert.match(send(false), /^Claude did not answer/);
 });
 
 test('an answer Slack refuses is tried again and does not hold up the others', async () => {
