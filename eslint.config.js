@@ -41,7 +41,7 @@ export default [
     rules: sharedRules,
   },
   {
-    files: ['scan.mjs', 'lib/**/*.mjs', 'test/**/*.mjs', 'scripts/**/*.mjs', 'office/**/*.js', 'eslint.config.js'],
+    files: ['scan.mjs', 'slack.mjs', 'lib/**/*.mjs', 'test/**/*.mjs', 'scripts/**/*.mjs', 'office/**/*.js', 'eslint.config.js'],
     plugins: { local },
     rules: { 'local/no-comments': 'error' },
   },
@@ -55,7 +55,7 @@ export default [
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
   {
-    files: ['scan.mjs', 'lib/**/*.mjs', 'scripts/**/*.mjs', 'office/**/*.js'],
+    files: ['scan.mjs', 'slack.mjs', 'lib/**/*.mjs', 'scripts/**/*.mjs', 'office/**/*.js'],
     rules: { 'max-lines': ['error', { max: 800, skipBlankLines: true }] },
   },
 ];
