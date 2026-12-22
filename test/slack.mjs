@@ -42,11 +42,12 @@ function setup(sessions = [{ ...base }, { ...other }]) {
 }
 
 test('parseCommand knows the short words and passes the rest on', () => {
-  for (const t of ['next', 'Next', 'n', 'skip', "what's next?", 'what\u2019s next', 'whats next']) assert.equal(parseCommand(t).kind, 'next', t);
-  for (const t of ['status', 's', 'sweep']) assert.equal(parseCommand(t).kind, 'status', t);
+  for (const t of ['next', 'Next', 'skip', "what's next?", 'what\u2019s next', 'whats next']) assert.equal(parseCommand(t).kind, 'next', t);
+  for (const t of ['status', 'sweep']) assert.equal(parseCommand(t).kind, 'status', t);
   assert.deepEqual(parseCommand('open the fence'), { kind: 'open', words: 'the fence' });
   assert.deepEqual(parseCommand('? what broke'), { kind: 'ask', text: 'what broke' });
   assert.deepEqual(parseCommand('1, then a &lt; b &amp; see <https://example.com/x|the page>'), { kind: 'say', text: '1, then a < b & see https://example.com/x' });
+  for (const t of ['n', 's', 'y', '1']) assert.equal(parseCommand(t).kind, 'say', t);
   assert.equal(parseCommand('next to the button, add a label').kind, 'say');
   assert.equal(parseCommand('drop the old table').kind, 'say');
 });
@@ -212,8 +213,10 @@ test('open finds the best title match', () => {
 
 test('readDelivery trusts the receipt, not the model', () => {
   const frames = (input, result) => [{ message: { content: [{ type: 'tool_use', id: 't', name: 'SendMessage', input }] } }, { message: { content: [{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'text', text: result }] }] } }, { type: 'result', result: 'done' }];
-  assert.deepEqual(readDelivery(frames({ to: 'A', message: 'hi' }, '{"success":true}'), 'A', 'hi'), { ok: true, exact: true });
-  assert.deepEqual(readDelivery(frames({ to: 'A', message: 'hello' }, '{"success":true}'), 'A', 'hi'), { ok: true, exact: false });
+  assert.deepEqual(readDelivery(frames({ to: 'A', message: 'hi' }, '{"success":true}'), 'A', 'hi'), { ok: true, exact: true, stray: false });
+  assert.deepEqual(readDelivery(frames({ to: 'A', message: 'hello' }, '{"success":true}'), 'A', 'hi'), { ok: true, exact: false, stray: false });
+  const both = [...frames({ to: 'A', message: 'hi' }, '{"success":true}'), { message: { content: [{ type: 'tool_use', id: 'x', name: 'SendMessage', input: { to: 'B', message: 'hi' } }] } }];
+  assert.deepEqual(readDelivery(both, 'A', 'hi'), { ok: true, exact: true, stray: true });
   assert.equal(readDelivery(frames({ to: 'B', message: 'hi' }, '{"success":true}'), 'A', 'hi').ok, false);
   assert.equal(readDelivery(frames({ to: 'A', message: 'hi' }, '{"success":false}'), 'A', 'hi').ok, false);
   assert.equal(readDelivery([{ type: 'result', result: 'done' }], 'A', 'hi').ok, false);
