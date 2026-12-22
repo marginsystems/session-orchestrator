@@ -12,5 +12,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["scan.mjs", "lib/**/*.mjs", "test/unit.mjs"]
+  "include": ["scan.mjs", "lib/**/*.mjs", "test/unit.mjs", "test/roster.mjs"]
 }
