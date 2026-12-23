@@ -123,7 +123,6 @@ const demoLoad = function () {
   const turn = demoTurn++;
   const machine = { cores: 10, memory: 32 * GIB };
   const rooms = new Map(S.rooms.map((r) => [r.id, r]));
-  const showTitles = !S.set.anonymize && (S.set.titles || !S.set.streamer);
   const sessions = (S.last ? S.last.agents : []).map((a) => {
     const h = hash(a.id), room = rooms.get(a.room), offAir = !!(room && room.offAir), busy = a.state === 'working';
     const wobble = 1 + 0.35 * Math.sin(turn * 0.9 + h % 7);
@@ -132,7 +131,7 @@ const demoLoad = function () {
     const disk = busy ? (h % 90) / 10 * wobble * MIB : 0;
     const weight = cpu / (machine.cores * 100) + memory / machine.memory + disk / DISK_SCALE;
     const doing = busy ? DEMO_WORK[h % DEMO_WORK.length] : [a.approval ? 'Waiting for approval' : 'Idle'];
-    return { id: a.id, name: offAir ? 'Off air' : (showTitles && a.title) || a.name, project: offAir || !room ? '' : room.label, cpu, memory, disk, doing: offAir ? [] : doing, heavy: weight >= 0.12, weight };
+    return { id: a.id, name: offAir && room ? room.label : (!S.set.anonymize && a.title) || a.name, project: offAir || !room ? '' : room.label, cpu, memory, disk, doing: offAir ? ['Name hidden'] : doing, heavy: weight >= 0.12, weight };
   }).sort((a, b) => b.weight - a.weight);
   const sum = (key) => sessions.reduce((n, s) => n + s[key], 0);
   return { machine, total: { cpu: sum('cpu'), memory: sum('memory'), disk: sum('disk') }, sessions };

@@ -207,7 +207,6 @@ function view(patch = {}, extra = {}) {
     desktop: desktopMap([record('quiet', 'Write the guide'), record('tests', 'Fix the "login" test'), record('script', 'Import data')]),
     seats: new Map([['tests', { id: 'a1', name: 'Fern', room: roomId('/work/app'), label: 'app' }]]),
     settings: { ...settings, ...patch },
-    titles: false,
     anonymize: false,
     ...extra,
   });
@@ -230,16 +229,24 @@ test('a session still marked heavy stays above one that is not', () => {
   assert.deepEqual(view({}, { reading }).sessions.map((s) => s.heavy), [true, false]);
 });
 
-test('streamer mode hides off-air sessions and every title', () => {
+test('streamer mode shows sessions of ticked sidebars and only the sidebar name of all others', () => {
   const seen = view({ streamer: true, onAir: [roomId('/work/app')] });
-  assert.deepEqual(seen.sessions.map((s) => [s.name, s.project, s.doing.length > 0]), [['Fern', 'app', true], ['Off air', '', false], ['Off air', '', false], ['Off air', '', false]]);
+  assert.deepEqual(seen.sessions.map((s) => [s.name, s.project, s.doing.join(', '), s.offAir]), [
+    ['Fix the "login" test', 'app', 'Running tests, Dev server', false],
+    ['docs', '', 'Name hidden', true],
+    ['docs', '', 'Name hidden', true],
+    ['docs', '', 'Name hidden', true],
+  ]);
   const text = JSON.stringify(seen) + loadText(seen, 10);
-  for (const secret of ['docs', 'Import', 'guide', 'login', 'python3']) assert.ok(!text.includes(secret), secret);
-  assert.equal(view({ streamer: true, onAir: [roomId('/work/app')] }, { titles: true }).sessions[0].name, 'Fix the "login" test');
+  for (const secret of ['Import', 'guide', 'python3', 'Shared', 'Thinking', '/work']) assert.ok(!text.includes(secret), secret);
+});
+
+test('in streamer mode a sidebar nobody ticked is hidden', () => {
+  assert.deepEqual(view({ streamer: true }).sessions.map((s) => s.name), ['app', 'docs', 'docs', 'docs']);
 });
 
 test('anonymized rooms keep titles and folders out', () => {
-  const text = JSON.stringify(view({ anonymize: true }, { anonymize: true, titles: true, seats: new Map([['tests', { id: 'a1', name: 'Fern', room: 'r1', label: 'Room A' }]]) }));
+  const text = JSON.stringify(view({ anonymize: true }, { anonymize: true, seats: new Map([['tests', { id: 'a1', name: 'Fern', room: 'r1', label: 'Room A' }]]) }));
   for (const secret of ['docs', 'Import', 'guide', 'login', '/work']) assert.ok(!text.includes(secret), secret);
   assert.ok(text.includes('Room A'));
 });
