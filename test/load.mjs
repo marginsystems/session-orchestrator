@@ -261,6 +261,13 @@ test('the heaviest session comes first, with what it is doing', () => {
   assert.match(loadText(seen, 1), /^RUNNING: 4\nSHOWN: 1\nTOTAL: CPU 5\.1 of 10 cores \| memory 2\.8 GB of 20\.0 GB \| disk 3\.0 MB\/s\nROW: 1 \| "Fix the \\"login\\" test" \| "app" \| CPU 420% \| 2\.0 GB \| disk 3\.0 MB\/s \| Running tests, Dev server \| HEAVY$/);
 });
 
+test('a row tells work on this computer from work on a Mergestorm machine', () => {
+  const doing = (kinds) => view({}, { reading: { at: 5, ready: true, disk: true, machine: { cores: 10, memory: 20 * GB }, groups: new Map([['u1', group(90, 1, { kinds })]]) } }).sessions[0].doing;
+  assert.deepEqual(doing(['remote']), ['On a Mergestorm machine']);
+  assert.deepEqual(doing(['tests']), ['Running tests']);
+  assert.deepEqual(doing(['tests', 'remote', 'dev']), ['Running tests here', 'Dev server here', 'Also on a Mergestorm machine']);
+});
+
 test('what a closed session left behind keeps its title and says so, and an unknown session is not called closed', () => {
   const reading = { at: 5, ready: true, disk: true, machine: { cores: 10, memory: 20 * GB }, groups: new Map([['local_gone', group(90, 1, { kinds: ['browser'] })], ['lost', group(1, 0.1)]]) };
   const desktop = desktopMap([{ ...record('gone', 'Try the new menu'), cwd: '/work/app' }]);

@@ -117,7 +117,7 @@ const startDemo = function () {
   })());
 };
 
-const DEMO_WORK = [['Running tests'], ['Building'], ['Dev server'], ['Running tests', 'Dev server'], ['Checking code'], ['Driving a browser', 'Dev server'], ['Processing video']];
+const DEMO_WORK = [['On a Mergestorm machine'], ['Running tests here', 'Also on a Mergestorm machine'], ['Building'], ['Dev server'], ['Running tests', 'Dev server'], ['Checking code'], ['Driving a browser', 'Dev server'], ['Processing video']];
 let demoTurn = 0;
 const demoLoad = function () {
   const turn = demoTurn++;

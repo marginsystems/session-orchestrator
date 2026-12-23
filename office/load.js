@@ -28,11 +28,33 @@ const make = function (tag, className, parent) {
   return el;
 };
 
+const MARK = 'Mergestorm machine', MARK_STRIPES = [[1, 0, 10.5], [0, 2, 9], [1, 4, 6], [2.5, 6, 5.5], [4.5, 8, 3], [6, 10, 1]];
+const newMark = function () {
+  const space = 'http://www.w3.org/2000/svg', el = document.createElementNS(space, 'svg');
+  el.setAttribute('viewBox', '0 0 11.5 11');
+  el.setAttribute('class', 'storm');
+  el.setAttribute('aria-hidden', 'true');
+  for (const [x, y, width] of MARK_STRIPES) {
+    const stripe = document.createElementNS(space, 'rect');
+    for (const [name, value] of Object.entries({ x, y, width, height: 1 })) stripe.setAttribute(name, String(value));
+    el.appendChild(stripe);
+  }
+  return el;
+};
+const paintSlot = function (el, value) {
+  if (el.textContent === value) return;
+  el.textContent = value;
+  const part = value.split(' · ').find((words) => words.endsWith(MARK));
+  if (!part) return;
+  const at = value.indexOf(part), brand = document.createElement('b');
+  brand.append(newMark(), part);
+  el.replaceChildren(value.slice(0, at), brand, value.slice(at + part.length));
+};
 const newSlot = function (el) { return { now: make('span', '', el), old: make('span', '', el), mix: newSpring(1, 0.01) }; };
 const fillSlot = function (slot, value, animate) {
   if (slot.now.textContent === value) return;
-  slot.old.textContent = animate ? slot.now.textContent : '';
-  slot.now.textContent = value;
+  paintSlot(slot.old, animate ? slot.now.textContent || '' : '');
+  paintSlot(slot.now, value);
   slot.mix.v = animate ? 0 : 1;
   slot.mix.to = 1;
 };

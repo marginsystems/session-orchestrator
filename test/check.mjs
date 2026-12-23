@@ -1011,6 +1011,8 @@ async function tabsRun(vw, vh, dpr, tag) {
   check(size.rows === 10 && size.gaps.every((g) => Math.abs(g - 40) < 0.6), `${tag} rows ${size.rows} gaps ${size.gaps}`);
   check(size.side === 0 && size.scrollers === 0 && size.width <= Math.min(size.vw, 960) && size.cut === 0, `${tag} load layout ${JSON.stringify(size)}`);
   await page.screenshot({ path: join(SHOTS, `load-${tag}.png`) });
+  const marks = await ev(page, () => [...document.querySelectorAll('.what > span:first-child')].map((el) => { const svg = el.querySelector('svg'), box = svg?.getBoundingClientRect(); return { text: el.textContent, marks: el.querySelectorAll('svg').length, w: box?.width ?? 0, h: box?.height ?? 0 }; }));
+  check(marks.some((m) => m.marks) && marks.every((m) => m.marks === (m.text.includes('Mergestorm machine') ? 1 : 0)) && marks.filter((m) => m.marks).every((m) => Math.abs(m.w - 11.5) < 0.1 && Math.abs(m.h - 11) < 0.1), `${tag} Mergestorm mark ${JSON.stringify(marks)}`);
   const fake = (order) => ({ machine: { cores: 10, memory: 32 * 1024 ** 3 }, total: { cpu: 300, memory: 4e9, disk: null }, sessions: order.map((id, i) => ({ id, name: 'Session ' + id, project: 'app', cpu: 200 - i * 90, memory: (3 - i) * 5e8, disk: null, doing: [i ? 'Idle' : 'Building'], heavy: i === 0, weight: 0.3 - i * 0.1 })) });
   await ev(page, (v) => { window.__office.usage(v); }, fake(['a', 'b', 'c']));
   await adv(page, 2);
