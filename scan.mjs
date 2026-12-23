@@ -380,11 +380,14 @@ function counts(snap) {
   return `rooms=${snap.rooms.length} agents=${snap.agents.length} working=${c.working} waiting=${c.waiting} idle=${c.idle} events=${snap.events.length}`;
 }
 
+const PROBE_MS = 5000;
+const START_MS = 60 * 1000;
+
 const URL_BASE = `http://127.0.0.1:${OPTS.port}`;
 
 function probe() {
   return new Promise((resolve) => {
-    const req = request({ host: '127.0.0.1', port: OPTS.port, path: '/state.json', timeout: 800 }, (res) => {
+    const req = request({ host: '127.0.0.1', port: OPTS.port, path: '/state.json', timeout: PROBE_MS }, (res) => {
       res.resume();
       resolve(res.statusCode === 200);
     });
@@ -518,7 +521,10 @@ if (flag('--ensure')) {
   if (!(await probe())) {
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv.filter((a) => a !== '--ensure')], { detached: true, stdio: 'ignore' });
     child.unref();
-    for (let i = 0; i < 30 && !(await probe()); i++) await new Promise((r) => setTimeout(r, 150));
+    let exited = false;
+    child.on('exit', () => { exited = true; });
+    const giveUp = Date.now() + START_MS;
+    while (!(await probe()) && !exited && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 150));
   }
   console.log((await probe()) ? `session-orchestrator is running at ${URL_BASE}` : `could not start session-orchestrator on port ${OPTS.port}`);
   process.exit(0);
