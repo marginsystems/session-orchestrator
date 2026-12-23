@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { kindLabel, kindOf, programName } from '../lib/activity.mjs';
-import { cpuPercent, loadReader, ownerByFolder, ownersByTree, parseProcesses } from '../lib/processes.mjs';
+import { cpuPercent, loadReader, ownerByFolder, ownersByTree, parseProcesses, readStarters } from '../lib/processes.mjs';
 import { loadText, loadView } from '../lib/load.mjs';
 import { roomId } from '../lib/sessions.mjs';
 
@@ -94,6 +95,7 @@ function machine(steps, folders = {}, usage = new Array(), overrides = {}) {
     readCommands: async (pids) => { asked.commands.push(pids); const all = commandsOf(current()); return new Map(pids.map((p) => [p, all.get(p) ?? ''])); },
     readFolders: async (pids) => { asked.folders.push(pids); return new Map(pids.filter((p) => folders[p]).map((p) => [p, folders[p]])); },
     readUsage: async (pids) => { asked.usage.push(pids); return new Map(Object.entries(usage[Math.min(++count, usage.length - 1)] ?? {}).map(([p, counts]) => [Number(p), counts])); },
+    readStarters: async (pids) => new Map(pids.map((p) => [p, { uuid: '', local: '' }])),
     ...overrides,
   });
   const next = async (sessions, wait = 4000) => {
@@ -121,6 +123,30 @@ test('a reading adds up each tree, follows orphans and skips the dashboard itsel
   assert.deepEqual(m.asked.folders, [[60, 70]]);
 });
 
+test('a process on its own counts for the session that started it, wherever it runs', async () => {
+  const sessions = [{ uuid: 'one', local: 'local_1', pid: 10, cwd: '/work/app' }, { uuid: 'two', local: 'local_2', pid: 20, cwd: '/work/docs' }];
+  const all = [row(10, 1, 0, 100, '0:01.00', 'claude'), row(20, 1, 0, 100, '0:01.00', 'claude'), row(60, 1, 0, 50, '0:01.00', '/Applications/Browser.app/browser --headless'), row(61, 60, 0, 50, '0:01.00', '/Applications/Browser.app/helper'), row(70, 1, 0, 50, '0:01.00', 'node server.mjs'), row(80, 1, 0, 50, '0:01.00', 'node old.mjs'), row(90, 1, 0, 50, '0:01.00', '/Applications/Everyday.app/browser')];
+  const starters = new Map([[60, { uuid: 'before-restart', local: 'local_1' }], [70, { uuid: 'one', local: '' }], [80, { uuid: 'three', local: 'local_3' }], [90, { uuid: 'one', local: 'local_1' }]]);
+  const m = machine([all], { 60: '/elsewhere', 70: '/work/docs', 80: '/work/docs' }, [], { readStarters: async (pids) => new Map(pids.map((p) => [p, starters.get(p) ?? { uuid: '', local: '' }])) });
+  await m.next(sessions);
+  const { groups } = await m.next(sessions);
+  assert.deepEqual(['one', 'two', 'local_3'].map((owner) => groups.get(owner)?.processes), [4, 1, 1]);
+  assert.equal(groups.size, 3);
+});
+
+test('the session that started a process is read from its environment', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', env: { NOTE: 'one\ntwo', CLAUDE_CODE_SESSION_ID: 'uuid-7', CLAUDE_CODE_HOST_SESSION_ID: 'local_7' } });
+  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', env: {} });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const found = await readStarters([child.pid ?? 0, other.pid ?? 0]);
+    assert.deepEqual([found.get(child.pid ?? 0), found.get(other.pid ?? 0)], [{ uuid: 'uuid-7', local: 'local_7' }, { uuid: '', local: '' }]);
+  } finally {
+    child.kill();
+    other.kill();
+  }
+});
+
 test('a command line is read once, and again when the process turns into another program', async () => {
   const sessions = [{ uuid: 'one', pid: 10, cwd: '/work/app' }];
   const m = machine([
@@ -143,6 +169,7 @@ test('a slow folder lookup never holds a reading up', async () => {
   const waiting = await m.next(sessions);
   assert.deepEqual([waiting.ready, waiting.groups.get('one')?.processes, release.length], [false, 1, 1]);
   release[0](new Map([[60, '/work/app']]));
+  await new Promise((resolve) => setImmediate(resolve));
   const found = await m.next(sessions);
   await m.next(sessions);
   assert.deepEqual([found.ready, found.groups.get('one')?.processes, release.length], [true, 2, 1]);
@@ -222,6 +249,14 @@ test('the heaviest session comes first, with what it is doing', () => {
   ]);
   assert.equal(seen.total.cpu, 506);
   assert.match(loadText(seen, 1), /^RUNNING: 4\nSHOWN: 1\nTOTAL: CPU 5\.1 of 10 cores \| memory 2\.8 GB of 20\.0 GB \| disk 3\.0 MB\/s\nROW: 1 \| "Fix the \\"login\\" test" \| "app" \| CPU 420% \| 2\.0 GB \| disk 3\.0 MB\/s \| Running tests, Dev server \| HEAVY$/);
+});
+
+test('what a closed session left behind keeps its title and says so', () => {
+  const reading = { at: 5, ready: true, disk: true, machine: { cores: 10, memory: 20 * GB }, groups: new Map([['local_gone', group(90, 1, { kinds: ['browser'] })], ['lost', group(1, 0.1)]]) };
+  const desktop = desktopMap([{ ...record('gone', 'Try the new menu'), cwd: '/work/app' }]);
+  const rows = (patch) => view(patch, { reading, desktop, seats: new Map() }).sessions.map((s) => [s.name, s.project, s.doing.join(', ')]);
+  assert.deepEqual(rows({}), [['Try the new menu', 'app', 'Left over, Driving a browser'], ['Session', '', 'Left over, Background processes']]);
+  assert.deepEqual(rows({ streamer: true }), [['app', '', 'Name hidden'], ['Session', '', 'Name hidden']]);
 });
 
 test('a session still marked heavy stays above one that is not', () => {
