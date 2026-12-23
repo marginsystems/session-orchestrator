@@ -251,11 +251,11 @@ test('the heaviest session comes first, with what it is doing', () => {
   assert.match(loadText(seen, 1), /^RUNNING: 4\nSHOWN: 1\nTOTAL: CPU 5\.1 of 10 cores \| memory 2\.8 GB of 20\.0 GB \| disk 3\.0 MB\/s\nROW: 1 \| "Fix the \\"login\\" test" \| "app" \| CPU 420% \| 2\.0 GB \| disk 3\.0 MB\/s \| Running tests, Dev server \| HEAVY$/);
 });
 
-test('what a closed session left behind keeps its title and says so', () => {
+test('what a closed session left behind keeps its title and says so, and an unknown session is not called closed', () => {
   const reading = { at: 5, ready: true, disk: true, machine: { cores: 10, memory: 20 * GB }, groups: new Map([['local_gone', group(90, 1, { kinds: ['browser'] })], ['lost', group(1, 0.1)]]) };
   const desktop = desktopMap([{ ...record('gone', 'Try the new menu'), cwd: '/work/app' }]);
   const rows = (patch) => view(patch, { reading, desktop, seats: new Map() }).sessions.map((s) => [s.name, s.project, s.doing.join(', ')]);
-  assert.deepEqual(rows({}), [['Try the new menu', 'app', 'Left over, Driving a browser'], ['Session', '', 'Left over, Background processes']]);
+  assert.deepEqual(rows({}), [['Try the new menu', 'app', 'Left over, Driving a browser'], ['Session', '', 'Background processes']]);
   assert.deepEqual(rows({ streamer: true }), [['app', '', 'Name hidden'], ['Session', '', 'Name hidden']]);
 });
 
