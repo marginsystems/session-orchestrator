@@ -11,7 +11,7 @@ import { clip, findByWords, formatItem, formatStatus, parseCommand } from '../li
 import { markSeen, readSeen } from '../lib/seen.mjs';
 
 const NOW = 1800000000000;
-const base = { uuid: 'u1', local: 'local_1', title: 'Tidy the parser', name: 'Tidy the parser', project: 'atlas', rank: 0, offAir: false, mode: 'auto', state: 'needs-you', needsYou: true, approval: false, line: 'A or B?', body: 'Two ways to do it.', since: NOW - 60000, link: 'https://claude.ai/code/session_1' };
+const base = { uuid: 'u1', local: 'local_1', title: 'Tidy the parser', name: 'Tidy the parser', project: 'atlas', rank: 0, offAir: false, mode: 'auto', state: 'needs-you', needsYou: true, approval: false, stopped: false, line: 'A or B?', body: 'Two ways to do it.', since: NOW - 60000, link: 'https://claude.ai/code/session_1' };
 const other = { ...base, uuid: 'u2', local: 'local_2', title: 'Paint the fence', name: 'Paint the fence', project: 'beacon', line: 'blue?', link: 'https://claude.ai/code/session_2' };
 
 function setup(sessions = [{ ...base }, { ...other }]) {
@@ -116,6 +116,28 @@ test('bypass sessions, approvals and shared names are never messaged', async () 
   await twins.type('yes');
   assert.equal(twins.sent.length, 0);
   assert.match(twins.said(), /Two running sessions/);
+});
+
+test('a session that is not running is shown, and an answer to it is refused with the reason', async () => {
+  const t = setup([{ ...base, stopped: true, name: '', link: '' }]);
+  await t.type('next');
+  assert.match(t.said(), /A or B\?/);
+  assert.match(t.said(), /not running right now, so open it in the Claude app/);
+  await t.type('A');
+  assert.deepEqual(t.sent, []);
+  assert.match(t.said(), /^Not sent\. It is not running right now/);
+  await t.type('open parser');
+  assert.match(t.said(), /Tidy the parser/);
+});
+
+test('status counts sessions that are not running and lists what stopped halfway', () => {
+  const cut = { ...other, stopped: true, state: 'stopped', needsYou: false, line: 'CI is running', link: '' };
+  const said = formatStatus([{ ...base, stopped: true, link: '' }, cut, { ...base, state: 'done', needsYou: false }], NOW);
+  assert.match(said, /Needs you: 1[\s\S]*Tidy the parser \(atlas\): A or B\? \u00b7 1 min ago \u00b7 not running/);
+  assert.match(said, /Stopped before finishing: 1[\s\S]*- Paint the fence: CI is running/);
+  assert.match(said, /0 working \u00b7 1 done$/);
+  const many = formatStatus(Array.from({ length: 27 }, (_, n) => ({ ...base, title: 'Task ' + n })), NOW);
+  assert.match(many, /Task 24\b[\s\S]*and 2 more/);
 });
 
 test('drop hides an item until it says something new', async () => {
@@ -283,7 +305,7 @@ test('off-air sessions stay out of Slack', async () => {
   await t.type('status');
   assert.doesNotMatch(t.said(), /Tidy/);
   await t.type('open parser');
-  assert.match(t.said(), /No running session/);
+  assert.match(t.said(), /No open session/);
 });
 
 test('session text cannot ping the channel, and long text keeps its end', () => {
@@ -303,7 +325,7 @@ test('status groups sessions and links the ones that need you', () => {
   const s = formatStatus([base, { ...other, needsYou: false, state: 'working', line: '' }, { ...other, needsYou: false, state: 'idle' }], NOW);
   assert.match(s, /\*\*Needs you: 1\*\*\n\n- \[Tidy the parser\]\(https:\/\/claude\.ai\/code\/session_1\) \(atlas\): A or B\?/);
   assert.match(s, /1 working \u00b7 0 done \u00b7 1 idle$/);
-  assert.equal(formatStatus([]), 'No sessions are running on the Mac.');
+  assert.equal(formatStatus([]), 'No sessions are open on the Mac.');
 });
 
 test('open finds the best title match', () => {

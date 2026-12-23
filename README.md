@@ -120,9 +120,9 @@ An optional bridge puts the same queue in one private Slack channel. It runs on 
 | You type | You get |
 | --- | --- |
 | `next` | The next session that needs you, with its question. Again to skip it. |
-| `status` | What needs you, what is waiting on something else, and how many are working. |
+| `status` | What needs you, what stopped before finishing, what is waiting on something else, and how many are working. |
 | `drop` | The item on screen is hidden until that session says something new. |
-| `open <words>` | Any running session, by its title. |
+| `open <words>` | Any open session, by its title. |
 | `? <question>` | An answer from Claude about all your sessions. |
 | anything else | Sent to the session on screen. Its answer comes back when it is done. |
 
@@ -133,6 +133,8 @@ Every item has an **Open in Claude** link when Remote Control is on for that ses
 - Approving a tool call. Only the app can.
 - A session in bypass permissions mode. Claude Code holds messages from a session in another permission mode, so the bridge does not try.
 - A decision the session must hear from you in person. What you type in Slack reaches it as a message passed on by another Claude session, and Claude does not take that as your approval of something it needs permission for.
+
+Sessions that are open in the app but not running, for example after a restart, are listed too. Nothing can be delivered to them and they have no link, so open them in the Claude app on your computer. Old runs of scheduled tasks are left out.
 
 ### Set it up
 
@@ -172,7 +174,7 @@ The waiting room is the orchestrator's queue. The orchestrator writes it to `~/.
 
 `orchestrator` is the orchestrator session's own id: prompts typed there do not send the boss out of his office.
 
-Every item stands in the waiting room in that order, front first, so a long queue is a crowded room: queued sessions that are on screen walk up from their desks, and items without a session (or whose session is not on screen) stand there as guests. `state.json` gives the full line in `line`, an agent id or `null` per item. `scan.mjs` only reads the file. When the file is missing or older than 24 hours, nobody is keeping a queue, so the line is built from the running sessions themselves: every session that waits for an approval, and every idle session whose last message ends with a `STATUS: needs-you` line, by floor priority and then oldest first. `state.json` lists the queued agents in `queue` and the total number of items in `queue.json`, including items without a session, in `queueSize`.
+Every item stands in the waiting room in that order, front first, so a long queue is a crowded room: queued sessions that are on screen walk up from their desks, and items without a session (or whose session is not on screen) stand there as guests. `state.json` gives the full line in `line`, an agent id or `null` per item. `scan.mjs` only reads the file. When the file is missing or older than 24 hours, nobody is keeping a queue, so the line is built from the open sessions themselves, running or not: every session that waits for an approval, and every idle session whose last message ends with a `STATUS: needs-you` line, by floor priority and then oldest first. `state.json` lists the queued agents in `queue` and the total number of items in `queue.json`, including items without a session, in `queueSize`.
 
 ## state.json
 

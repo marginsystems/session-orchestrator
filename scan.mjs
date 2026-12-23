@@ -6,7 +6,7 @@ import { join, basename, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { isHumanPrompt } from './lib/prompts.mjs';
-import { DATA_DIR, PROJECTS, readRange, readTail, desktopSessions, roomId, roomRoot, roomLabel } from './lib/sessions.mjs';
+import { DATA_DIR, PROJECTS, readRange, readTail, desktopSessions, openRecords, roomId, roomRoot, roomLabel } from './lib/sessions.mjs';
 import { SETTINGS_MAX_BYTES, loadSettings, priorityRank, saveSettings, validateSettings } from './lib/settings.mjs';
 import { liveSessions } from './lib/live.mjs';
 import { roster } from './lib/roster.mjs';
@@ -148,15 +148,6 @@ function analyzeCached(path, st) {
   return value;
 }
 
-function sidebarSessions(desktop) {
-  let account = '', newest = -1;
-  for (const rec of desktop.values()) if (rec.last > newest) { newest = rec.last; account = rec.account; }
-  const out = new Set();
-  for (const rec of desktop.values()) if (rec.account === account && !rec.archived) out.add(rec.cli);
-  return out;
-}
-
-
 function readFocus(now, desktop) {
   try {
     const f = JSON.parse(readFileSync(FOCUS_FILE, 'utf8'));
@@ -232,7 +223,7 @@ function scanFull(now = Date.now(), queueSource) {
   const desktop = desktopSessions();
   const cliToLocal = new Map();
   for (const rec of desktop.values()) cliToLocal.set(rec.cli, rec);
-  const listed = sidebarSessions(desktop);
+  const listed = new Set(openRecords(desktop).map((rec) => rec.cli));
 
   const found = [];
   let dirs = [];
@@ -488,7 +479,7 @@ function nextInfo() {
     const item = pickNext(onAir, readSeen());
     if (item) {
       markSeen(item, { now });
-      return ['QUEUE_SOURCE: live', 'WAITING: ' + onAir.length, 'ASK: ' + JSON.stringify(item.line), 'NEEDS_APPROVAL: ' + item.approval].join('\n') + '\n' + sessionLines(item.local || item.uuid, { title: item.title }, item.uuid, now);
+      return ['QUEUE_SOURCE: live', 'WAITING: ' + onAir.length, 'ASK: ' + JSON.stringify(item.line), 'NEEDS_APPROVAL: ' + item.approval, 'RUNNING: ' + !item.stopped].join('\n') + '\n' + sessionLines(item.local || item.uuid, { title: item.title }, item.uuid, now);
     }
     if (waiting.length) return checkIn(now, desktop, scanFull(now, queueSource), 'QUEUE: nothing on air');
   }
@@ -514,7 +505,7 @@ if (flag('--drop')) {
   const sid = opt('--drop', '');
   const item = roster({ settings }).find((s) => sid !== '' && (s.local === sid || s.uuid === sid));
   if (item) markSeen(item, { dropped: true });
-  console.log(item ? 'dropped until the session says something new' : 'no running session with that id');
+  console.log(item ? 'dropped until the session says something new' : 'no open session with that id');
   process.exit(item ? 0 : 1);
 }
 

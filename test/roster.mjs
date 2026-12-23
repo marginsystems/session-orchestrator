@@ -10,7 +10,7 @@ import { closingStatus, liveSessions } from '../lib/live.mjs';
 import { contextWindow } from '../lib/context.mjs';
 import { isDropped, markSeen, pickNext, readSeen } from '../lib/seen.mjs';
 import { roster } from '../lib/roster.mjs';
-import { desktopRecordsOf, roomLabel, roomRoot } from '../lib/sessions.mjs';
+import { desktopSessions, openRecords, roomLabel, roomRoot } from '../lib/sessions.mjs';
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'so-roster-'));
 const settings = { order: ['atlas', 'beacon'], onAir: new Array(), streamer: false };
@@ -85,13 +85,46 @@ test('roster finds the desktop record of a session that moved to a new transcrip
   assert.deepEqual(all.map((s) => [s.title, s.mode]), [['Title 0', 'bypassPermissions']]);
 });
 
-test('desktopRecordsOf reads only the records it is asked for', () => {
-  const root = scratch();
-  const dir = join(root, 'account', 'org');
-  mkdirSync(dir, { recursive: true });
-  for (const id of ['local_1', 'local_2']) writeFileSync(join(dir, id + '.json'), JSON.stringify({ sessionId: id, cliSessionId: 'uuid-' + id, title: 'Title ' + id, permissionMode: 'auto' }));
-  const found = desktopRecordsOf(['local_2', 'local_9', '', '../local_1'], root);
-  assert.deepEqual([...found.values()].map((r) => [r.local, r.title, r.mode, r.account]), [['local_2', 'Title local_2', 'auto', 'account']]);
+test('open sessions that are not running stay on the list, and say so', () => {
+  const live = liveSessions(liveDir([{}]), () => true);
+  const projects = transcripts([
+    { text: 'STATUS: needs-you \u2014 first?' }, { text: 'Two ways.\nSTATUS: needs-you \u2014 A or B?' }, { text: 'STATUS: waiting \u2014 CI' }, { text: 'STATUS: done \u2014 merged' }, { text: 'Just talking' },
+    { text: 'STATUS: needs-you \u2014 scheduled?' }, { text: 'STATUS: needs-you \u2014 archived?' }, { text: 'STATUS: needs-you \u2014 old account?' }, { text: 'STATUS: needs-you \u2014 no folder?' },
+  ]);
+  const rec = { account: 'now', last: 10, cwd: '/work/atlas' };
+  const desktop = desktopOf([rec, rec, rec, rec, rec, { ...rec, routine: true }, { ...rec, archived: true }, { ...rec, account: 'before', last: 5 }, { ...rec, cwd: '' }]);
+  const all = roster({ settings, live, projects, desktop }).sort((a, b) => a.uuid.localeCompare(b.uuid));
+  assert.deepEqual(all.map((s) => [s.title, s.state, s.needsYou, s.stopped]), [
+    ['Title 0', 'needs-you', true, false], ['Title 1', 'needs-you', true, true], ['Title 2', 'stopped', false, true], ['Title 3', 'done', false, true], ['Title 4', 'idle', false, true], ['Title 8', 'needs-you', true, true],
+  ]);
+  assert.deepEqual([all[1].line, all[1].body, all[1].name, all[1].link], ['A or B?', 'Two ways.', '', '']);
+});
+
+test('a running session that moved to a new transcript is listed once', () => {
+  const live = liveSessions(liveDir([{ sessionId: 'uuid-new' }]), () => true);
+  const all = roster({ settings, live, projects: scratch(), desktop: desktopOf([{ account: 'now', last: 10, cwd: '/work/atlas' }]) });
+  assert.deepEqual(all.map((s) => [s.uuid, s.stopped]), [['uuid-new', false]]);
+});
+
+test('the account in use decides when two accounts hold the same session', () => {
+  for (const [current, before] of [['a', 'z'], ['z', 'a']]) {
+    const root = scratch();
+    const write = (account, id, fields) => {
+      const dir = join(root, account, 'org');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, id + '.json'), JSON.stringify({ sessionId: id, cliSessionId: 'uuid-' + id, cwd: '/work/atlas', lastActivityAt: 5, title: account, ...fields }));
+    };
+    write(before, 'local_1', {});
+    write(before, 'local_2', { isArchived: true });
+    write(before, 'local_3', {});
+    write(current, 'local_1', { isArchived: true });
+    write(current, 'local_2', {});
+    write(current, 'local_4', { lastActivityAt: 9 });
+    const desktop = desktopSessions(root);
+    assert.equal(desktop.available, true);
+    assert.deepEqual(openRecords(desktop).map((r) => [r.local, r.title, r.cwd]).sort(), [['local_2', current, '/work/atlas'], ['local_4', current, '/work/atlas']]);
+  }
+  assert.equal(desktopSessions(join(scratch(), 'missing')).size, 0);
 });
 
 test('roster looks further back when the last reply is far from the end', () => {
@@ -175,8 +208,8 @@ test('the scanner takes state and queue from the live sessions', () => {
   const at = new Date(Date.now() - 3600000).toISOString();
   const add = (n, status, text, running = true) => {
     const uuid = 'uuid-' + n, local = 'local_' + n;
-    writeFileSync(join(desktop, local + '.json'), JSON.stringify({ sessionId: local, cliSessionId: uuid, title: 'Title ' + n, permissionMode: 'auto', lastActivityAt: n }));
-    writeFileSync(join(project, uuid + '.jsonl'), [{ type: 'user', userType: 'external', cwd: '/work/atlas', timestamp: at, message: { role: 'user', content: 'go' } }, { type: 'assistant', cwd: '/work/atlas', timestamp: at, message: { content: [{ type: 'text', text }, ...(status === 'waiting' || !running ? [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }] : [])] } }].map((l) => JSON.stringify(l)).join('\n') + '\n');
+    writeFileSync(join(desktop, local + '.json'), JSON.stringify({ sessionId: local, cliSessionId: uuid, cwd: '/work/atlas', title: 'Title ' + n, permissionMode: 'auto', lastActivityAt: n }));
+    writeFileSync(join(project, uuid + '.jsonl'), [{ type: 'user', userType: 'external', cwd: '/work/atlas', timestamp: at, message: { role: 'user', content: 'go' } }, { type: 'assistant', cwd: '/work/atlas', timestamp: at, message: { content: [{ type: 'text', text }, ...(status === 'waiting' || status === 'cut' ? [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }] : [])] } }].map((l) => JSON.stringify(l)).join('\n') + '\n');
     utimesSync(join(project, uuid + '.jsonl'), new Date(at), new Date(at));
     if (running) writeFileSync(join(live, `${200 + n}.json`), JSON.stringify({ pid: process.pid, sessionId: uuid, hostSessionId: local, name: 'Title ' + n, cwd: '/work/atlas', status, waitingFor: status === 'waiting' ? 'permission prompt' : undefined, statusUpdatedAt: Date.now() - 1000 }));
   };
@@ -184,17 +217,20 @@ test('the scanner takes state and queue from the live sessions', () => {
   add(2, 'idle', 'STATUS: needs-you \u2014 blue or green?');
   add(3, 'waiting', 'Running it');
   add(4, 'idle', 'STATUS: done \u2014 merged');
-  add(5, 'idle', 'Stopped halfway', false);
+  add(5, 'cut', 'Stopped halfway', false);
+  add(6, 'idle', 'STATUS: needs-you \u2014 left or right?', false);
   const scan = (...args) => execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '..', 'scan.mjs'), ...args], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
   const snap = JSON.parse(scan('--once', '--json', '--show-titles'));
   const states = Object.fromEntries(snap.agents.map((a) => [a.title, a.approval ? 'approval' : a.state]));
-  assert.deepEqual(states, { 'Title 1': 'working', 'Title 2': 'waiting', 'Title 3': 'approval', 'Title 4': 'idle', 'Title 5': 'idle' });
-  assert.equal(snap.queueSize, 2);
-  const seen = [scan('--next-info'), scan('--next-info')];
-  assert.ok(seen.every((s) => /^QUEUE_SOURCE: live$/m.test(s) && /^WAITING: 2$/m.test(s)));
-  assert.ok(seen.some((s) => /^ASK: "blue or green\?"$/m.test(s) && /^SESSION_ID: "local_2"$/m.test(s) && /^NEEDS_APPROVAL: false$/m.test(s)));
+  assert.deepEqual(states, { 'Title 1': 'working', 'Title 2': 'waiting', 'Title 3': 'approval', 'Title 4': 'idle', 'Title 5': 'idle', 'Title 6': 'waiting' });
+  assert.equal(snap.queueSize, 3);
+  const seen = [scan('--next-info'), scan('--next-info'), scan('--next-info')];
+  assert.ok(seen.every((s) => /^QUEUE_SOURCE: live$/m.test(s) && /^WAITING: 3$/m.test(s)));
+  assert.ok(seen.some((s) => /^ASK: "left or right\?"$/m.test(s) && /^SESSION_ID: "local_6"$/m.test(s) && /^RUNNING: false$/m.test(s)));
+  assert.ok(seen.some((s) => /^ASK: "blue or green\?"$/m.test(s) && /^SESSION_ID: "local_2"$/m.test(s) && /^NEEDS_APPROVAL: false$/m.test(s) && /^RUNNING: true$/m.test(s)));
   assert.ok(seen.some((s) => /^SESSION_ID: "local_3"$/m.test(s) && /^NEEDS_APPROVAL: true$/m.test(s)));
   scan('--drop', 'local_2');
+  scan('--drop', 'local_6');
   assert.match(scan('--next-info'), /^SESSION_ID: "local_3"$/m);
   assert.equal(JSON.parse(scan('--once', '--json')).queueSize, 1);
 });
