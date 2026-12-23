@@ -14,6 +14,9 @@ import { loadReader } from './lib/processes.mjs';
 import { loadText, loadView } from './lib/load.mjs';
 import { contextWindow } from './lib/context.mjs';
 import { readSeen, markSeen, pickNext, isDropped } from './lib/seen.mjs';
+import { rewriteShared } from './lib/shared-file.mjs';
+import { findByWords } from './lib/slack-text.mjs';
+import { statusRow, statusText } from './lib/status.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PAGE_SCRIPT = /^\/office\/[a-z-]+\.js$/;
@@ -34,6 +37,9 @@ const OPTS = {
 const FOCUS_FILE = join(DATA_DIR, 'focus.json');
 const QUEUE_FILE = join(DATA_DIR, 'queue.json');
 const QUEUE_MAX = 200;
+const MATCH_ROWS = 10;
+const SAID_CHARS = 2800;
+const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const CHECKIN_FILE = join(DATA_DIR, 'checkins.json');
 const CHECKIN_MS = 24 * 3600 * 1000;
 const FOCUS_MAX_MS = 24 * 3600 * 1000;
@@ -176,15 +182,16 @@ const toUuid = (sid, desktop) => {
 
 const NO_QUEUE = { kept: false, uuids: new Array(), slots: new Array(), gone: new Array(), size: 0, orchestrator: '' };
 
-function liveQueue(desktop) {
+function liveQueue(desktop, file) {
   const seen = readSeen();
-  return roster({ desktop, settings }).filter((s) => s.needsYou && !isDropped(s, seen));
+  const self = file.kept ? file.orchestrator : '';
+  return roster({ desktop, settings }).filter((s) => s.needsYou && s.uuid !== self && !isDropped(s, seen));
 }
 
 function currentQueue(now, desktop, source) {
   const file = readQueue(now, desktop, source);
-  if (file.kept) return file;
-  const uuids = liveQueue(desktop).map((s) => s.uuid);
+  if (file.size) return file;
+  const uuids = liveQueue(desktop, file).map((s) => s.uuid);
   return { ...file, uuids, slots: uuids, gone: uuids.map(() => false), size: uuids.length };
 }
 
@@ -509,6 +516,29 @@ function checkIn(now, desktop, full, head) {
   return head + '\nCHECK_IN: idle\n' + sessionLines(rec.local, rec, uuid, now);
 }
 
+const openLines = (item, now) => [
+  'ASK: ' + JSON.stringify(item.line),
+  'NEEDS_APPROVAL: ' + item.approval,
+  'RUNNING: ' + !item.stopped,
+  sessionLines(item.local || item.uuid, { title: item.title }, item.uuid, now),
+];
+
+const onAirSessions = () => roster({ settings }).filter((s) => !s.offAir);
+
+function openInfo(words) {
+  const now = Date.now();
+  const found = findByWords(onAirSessions(), words);
+  if (found.length !== 1) return ['MATCHES: ' + found.length, ...found.slice(0, MATCH_ROWS).map((s) => statusRow(s, now))].join('\n');
+  markSeen(found[0], { now });
+  return ['MATCHES: 1', 'STATE: ' + found[0].state, 'SAID: ' + JSON.stringify(found[0].body.slice(-SAID_CHARS)), ...openLines(found[0], now)].join('\n');
+}
+
+function keepQueue([orchestrator = '', ...ids]) {
+  if (ids.length > QUEUE_MAX || ![orchestrator, ...ids].every((id) => SESSION_ID.test(id))) return false;
+  rewriteShared(QUEUE_FILE, () => ({ at: new Date().toISOString(), orchestrator, items: ids.map((id) => ({ sessionId: id === 'null' ? null : id })) }));
+  return true;
+}
+
 function nextInfo() {
   const now = Date.now();
   const desktop = desktopSessions();
@@ -519,18 +549,19 @@ function nextInfo() {
     const at = Date.parse(queueSource.at);
     if (Number.isFinite(at) && at <= now + 60000 && now - at < FOCUS_MAX_MS && Array.isArray(queueSource.items)) items = queueSource.items.slice(0, QUEUE_MAX);
   } catch {}
-  if (!items.length && !readQueue(now, desktop, queueSource).kept) {
-    const waiting = liveQueue(desktop);
+  const file = readQueue(now, desktop, queueSource);
+  if (!file.size) {
+    const waiting = liveQueue(desktop, file);
     const onAir = waiting.filter((s) => !s.offAir);
     const item = pickNext(onAir, readSeen());
     if (item) {
       markSeen(item, { now });
-      return ['QUEUE_SOURCE: live', 'WAITING: ' + onAir.length, 'ASK: ' + JSON.stringify(item.line), 'NEEDS_APPROVAL: ' + item.approval, 'RUNNING: ' + !item.stopped].join('\n') + '\n' + sessionLines(item.local || item.uuid, { title: item.title }, item.uuid, now);
+      return ['QUEUE_SOURCE: live', 'WAITING: ' + onAir.length, ...openLines(item, now)].join('\n');
     }
     if (waiting.length) return checkIn(now, desktop, scanFull(now, queueSource), 'QUEUE: nothing on air');
   }
   if (!items.length) return checkIn(now, desktop, scanFull(now, queueSource), 'QUEUE: empty');
-  const gone = readQueue(now, desktop, queueSource).gone;
+  const gone = file.gone;
   const goneLine = gone.some(Boolean) ? 'GONE: ' + gone.flatMap((g, i) => (g ? [i] : [])).join(',') + '\n' : '';
   let index = gone.findIndex((g) => !g);
   if (index < 0) return checkIn(now, desktop, scanFull(now, queueSource), goneLine + 'QUEUE: empty');
@@ -553,6 +584,22 @@ if (flag('--drop')) {
   if (item) markSeen(item, { dropped: true });
   console.log(item ? 'dropped until the session says something new' : 'no open session with that id');
   process.exit(item ? 0 : 1);
+}
+
+if (flag('--queue')) {
+  const kept = keepQueue(argv.slice(argv.indexOf('--queue') + 1));
+  (kept ? console.log : console.error)(kept ? 'queue saved' : 'usage: --queue <orchestrator session id> [<session id> or null, in queue order, at most ' + QUEUE_MAX + ']');
+  process.exit(kept ? 0 : 1);
+}
+
+if (flag('--status')) {
+  console.log(statusText(onAirSessions()));
+  process.exit(0);
+}
+
+if (flag('--open')) {
+  console.log(openInfo(argv.slice(argv.indexOf('--open') + 1).join(' ')));
+  process.exit(0);
 }
 
 if (flag('--load')) {

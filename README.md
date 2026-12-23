@@ -62,6 +62,7 @@ node scan.mjs                 # serves http://127.0.0.1:7777
 node scan.mjs --once          # prints counts only
 node scan.mjs --once --json   # prints the state.json snapshot
 node scan.mjs --ensure        # starts the server in the background if it is not running
+node scan.mjs --status        # prints what needs you, what stopped and how many are working
 node scan.mjs --load          # prints the 10 sessions that use the most CPU, memory and disk
 ```
 
@@ -110,7 +111,7 @@ The first time you open the office, the Boss walks you through six short steps: 
 
 ## Orchestrator: `/orchestrate` and `/next`
 
-Run `/orchestrate` in one session to make it the orchestrator; running it in another session hands the job over. In that session, `/next` brings the front of the queue into the Boss Office. Every item `/next` shows names its session exactly as the sidebar does, with its project and how full its context window is (`node scan.mjs --next-info` prints the title, project and token count for the front of the queue).
+Run `/orchestrate` in one session to make it the orchestrator; running it in another session hands the job over. It starts with the open sessions that need you, the same list as in [Slack](#slack-from-your-phone), and understands the same words: `next`, `status`, `open <words>` and `drop`. `/orchestrate status` and `/orchestrate open <words>` answer in any session, without making it the orchestrator. Items it adds by hand come first; when none are left, the open sessions follow. In that session, `/next` brings the front of the queue into the Boss Office. Every item `/next` shows names its session exactly as the sidebar does, with its project and how full its context window is (`node scan.mjs --next-info` prints the title, project and token count for the front of the queue).
 
 When the queue has nothing for you, `/next` checks in with an idle session instead: the one asleep longest on the highest-priority floor that has not been asked in the last 24 hours (on-air floors only in streamer mode). A session qualifies only if it has a matching desktop-session record with a title; without one, `/next` reports only that the queue is empty or nothing is on air, with no check-in. It asks the session what is next and whether it can be closed out, the answer comes back to the orchestrator, and you choose: close it out, go ahead with its next step, or leave it. The orchestrator records each check-in in `~/.session-orchestrator/checkins.json`.
 
@@ -177,7 +178,7 @@ An orchestrator session (or anything else) writes `~/.session-orchestrator/focus
 
 `sessionId` may be a desktop `local_...` id or a transcript uuid. `scan.mjs` only reads the file, never writes it, maps the id to an agent the same way message senders are mapped, and adds `focus: {agentId, at}` to `state.json`. The secretary waves that agent through, it walks into the Boss Office, stands in front of his desk and says a generic line while the boss looks up. It goes back to its desk when focus changes or clears. An unknown session sends a Guest up from the Lobby. A missing file or one older than 24 hours means no focus.
 
-The waiting room is the orchestrator's queue. The orchestrator writes it to `~/.session-orchestrator/queue.json` whenever the queue changes:
+The waiting room is the orchestrator's queue. The orchestrator saves it to `~/.session-orchestrator/queue.json` with `node scan.mjs --queue <its own session id> <session id or null> ...` whenever the queue changes:
 
 ```
 {"at": "2026-10-06T12:00:00Z", "orchestrator": "local_...", "items": [{"sessionId": "local_..."}, {"sessionId": null}]}
@@ -185,7 +186,7 @@ The waiting room is the orchestrator's queue. The orchestrator writes it to `~/.
 
 `orchestrator` is the orchestrator session's own id: prompts typed there do not send the boss out of his office.
 
-Every item stands in the waiting room in that order, front first, so a long queue is a crowded room: queued sessions that are on screen walk up from their desks, and items without a session (or whose session is not on screen) stand there as guests. `state.json` gives the full line in `line`, an agent id or `null` per item. `scan.mjs` only reads the file. When the file is missing or older than 24 hours, nobody is keeping a queue, so the line is built from the open sessions themselves, running or not: every session that waits for an approval, and every idle session whose last message ends with a `STATUS: needs-you` line, by floor priority and then oldest first. `state.json` lists the queued agents in `queue` and the total number of items in `queue.json`, including items without a session, in `queueSize`.
+Every item stands in the waiting room in that order, front first, so a long queue is a crowded room: queued sessions that are on screen walk up from their desks, and items without a session (or whose session is not on screen) stand there as guests. `state.json` gives the full line in `line`, an agent id or `null` per item. The server only reads the file. When the file is missing, has no items left or is older than 24 hours, the line is built from the open sessions themselves, running or not: every session that waits for an approval, and every idle session whose last message ends with a `STATUS: needs-you` line, by floor priority and then oldest first. `state.json` lists the queued agents in `queue` and the total number of items in `queue.json`, including items without a session, in `queueSize`.
 
 ## state.json
 
