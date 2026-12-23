@@ -276,6 +276,20 @@ test('what a closed session left behind keeps its title and says so, and an unkn
   assert.deepEqual(rows({ streamer: true }), [['app', '', 'Name hidden'], ['Session', '', 'Name hidden']]);
 });
 
+test('what a session left behind can be stopped once the session is over or after an hour', () => {
+  const groups = new Map([['local_gone', group(90, 1, { kinds: ['browser'] })], ['u1', group(5, 1)]]);
+  const reading = { at: 5, ready: true, disk: true, machine: { cores: 10, memory: 20 * GB }, groups };
+  const piece = (owner, minutes, extra) => ({ id: owner + minutes, owner, title: '', cli: '', running: false, archived: false, kinds: ['browser'], program: 'node', age: minutes * 60000, processes: [], ...extra });
+  const rows = (leftovers, patch, more) => view(patch, { reading, live: liveMap([liveSession('u1', '/work/app', 'busy')]), desktop: desktopMap([{ ...record('gone', 'Try the new menu'), cwd: '/work/app', ...more }]), seats: new Map(), leftovers }).sessions.map((s) => [s.doing.join(', '), s.left?.text ?? '']);
+  assert.deepEqual(rows([piece('local_gone', 5)]), [['Closed', 'test browser, 5 min'], ['Thinking', '']]);
+  assert.deepEqual(rows([piece('local_gone', 5)], {}, { archived: true })[0][0], 'Archived');
+  assert.deepEqual(rows([piece('u1', 59, { running: true })])[1], ['Thinking', '']);
+  assert.deepEqual(rows([piece('u1', 59, { running: true }), piece('u1', 200, { running: true, kinds: ['dev', 'browser'] }), piece('u1', 4000, { running: true, kinds: [], program: 'java' })])[1], ['Thinking', 'dev server, test browser, java, 3 days']);
+  assert.deepEqual(rows([piece('local_gone', 5), piece('u1', 200, { running: true })], { streamer: true }).map((r) => r[1]), ['', '']);
+  const text = loadText(view({}, { reading, desktop: desktopMap([record('gone', 'Try')]), seats: new Map(), leftovers: [piece('local_gone', 130)] }), 1);
+  assert.match(text, /\| Closed, left over: test browser, 2 h \|/);
+});
+
 test('a session still marked heavy stays above one that is not', () => {
   const reading = { at: 5, ready: true, disk: true, machine: { cores: 10, memory: 20 * GB }, groups: new Map([['quiet', group(60, 0, { weight: 0.065 })], ['tests', group(50, 0, { weight: 0.055, heavy: true })]]) };
   assert.deepEqual(view({}, { reading }).sessions.map((s) => s.heavy), [true, false]);

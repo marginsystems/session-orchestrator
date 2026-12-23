@@ -10,7 +10,8 @@ import { isHumanPrompt } from './lib/prompts.mjs';
 import { DATA_DIR, PROJECTS, readRange, readTail, desktopSessions, openRecords, roomId, roomRoot, roomLabel } from './lib/sessions.mjs';
 import { SETTINGS_MAX_BYTES, loadSettings, priorityRank, saveSettings, validateSettings } from './lib/settings.mjs';
 import { liveSessions, sessionPids } from './lib/live.mjs';
-import { archiveCleaner, leftoverTools } from './lib/leftovers.mjs';
+import { archiveCleaner, leftoverCache, leftoverTools, stoppable } from './lib/leftovers.mjs';
+import { readPost } from './lib/post.mjs';
 import { DASHBOARD_LOG, installDashboard, keepDashboardCurrent, uninstallDashboard } from './lib/dashboard-service.mjs';
 import { roster } from './lib/roster.mjs';
 import { loadReader } from './lib/processes.mjs';
@@ -392,12 +393,16 @@ function counts(snap) {
 }
 
 const readLoad = loadReader();
+const leftovers = leftoverTools();
+const readLeftovers = () => leftovers.read({ live: liveSessions(), running: sessionPids(), desktop: desktopSessions() });
+const shownLeftovers = leftoverCache({ read: readLeftovers });
+const STOP_MAX_BYTES = 200;
 
 async function currentLoad() {
   const live = liveSessions();
   const desktop = desktopSessions();
   const reading = await readLoad([...live.values()], new Map([...desktop.values()].map((r) => [r.cli, r.local])));
-  return loadView({ reading, live, desktop, seats: seatsNow, settings, anonymize: anonymizing() });
+  return loadView({ reading, live, desktop, leftovers: shownLeftovers.recent(), seats: seatsNow, settings, anonymize: anonymizing() });
 }
 
 const PROBE_MS = 5000;
@@ -682,8 +687,6 @@ function watched() {
   rescan();
 }
 
-const leftovers = leftoverTools();
-const readLeftovers = () => leftovers.read({ live: liveSessions(), running: sessionPids(), desktop: desktopSessions() });
 const CLEAN_MS = 30 * 1000;
 const sweep = archiveCleaner({ read: readLeftovers, stop: leftovers.stop, log: (line) => console.log(new Date().toISOString() + ' ' + line) });
 
@@ -697,81 +700,53 @@ async function cleanUp() {
 }
 if (flag('--clean-up')) void cleanUp();
 
-const sameOrigin = (req) => {
-  const origin = req.headers.origin;
-  if (origin !== `http://127.0.0.1:${OPTS.port}` && origin !== `http://localhost:${OPTS.port}`) return false;
-  const site = req.headers['sec-fetch-site'];
-  return !site || site === 'same-origin';
+const reply = (res, headers, code, body) => {
+  res.writeHead(code, { ...headers, 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
 };
 
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > limit) {
-        reject(Object.assign(new Error('too large'), { code: 413 }));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
-  });
-}
-
 async function postSettings(req, res, headers) {
-  const json = (code, body) => {
-    res.writeHead(code, { ...headers, 'content-type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(body));
-  };
-  if (!sameOrigin(req)) return json(403, { error: 'cross-origin request refused' });
-  if (!/^application\/json(\s*;|$)/i.test(req.headers['content-type'] || '')) return json(415, { error: 'content-type must be application/json' });
-  const declared = Number(req.headers['content-length'] || 0);
-  if (declared > SETTINGS_MAX_BYTES) {
-    req.resume();
-    return json(413, { error: 'body too large' });
-  }
-  let body;
-  try {
-    body = await readBody(req, SETTINGS_MAX_BYTES);
-  } catch (e) {
-    return json(e.code === 413 ? 413 : 400, { error: 'unreadable body' });
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return json(400, { error: 'invalid json' });
-  }
-  const r = validateSettings(parsed);
-  if (r.error) return json(400, { error: r.error });
+  const post = await readPost(req, OPTS.port, SETTINGS_MAX_BYTES);
+  if (post.error) return reply(res, headers, post.code, { error: post.error });
+  const r = validateSettings(post.value);
+  if (r.error) return reply(res, headers, 400, { error: r.error });
   const next = { ...settings, ...r.value };
   try {
     saveSettings(next);
   } catch {
-    return json(500, { error: 'could not save settings' });
+    return reply(res, headers, 500, { error: 'could not save settings' });
   }
   settings = next;
   try {
     snapshot = scan();
   } catch {}
-  return json(200, settings);
+  return reply(res, headers, 200, settings);
 }
+
+async function postStop(req, res, headers) {
+  const post = await readPost(req, OPTS.port, STOP_MAX_BYTES);
+  if (post.error) return reply(res, headers, post.code, { error: post.error });
+  const wanted = [...stoppable(await shownLeftovers.refresh()).values()].find((s) => s.id === post.value?.id);
+  if (!wanted) return reply(res, headers, 409, { error: 'not running any more' });
+  await leftovers.stop(wanted.list);
+  await shownLeftovers.refresh();
+  return reply(res, headers, 200, { stopped: wanted.list.length });
+}
+
+const POSTS = new Map([['/settings', postSettings], ['/stop', postStop]]);
 
 const server = createServer((req, res) => {
   const host = (req.headers.host || '').toLowerCase();
   const okHost = host === `127.0.0.1:${OPTS.port}` || host === `localhost:${OPTS.port}`;
   const path = (req.url || '/').split('?')[0];
   const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
-  if (!okHost || (req.method !== 'GET' && !(req.method === 'POST' && path === '/settings'))) {
+  const post = req.method === 'POST' ? POSTS.get(path) : undefined;
+  if (!okHost || (req.method !== 'GET' && !post)) {
     res.writeHead(403).end();
     return;
   }
-  if (req.method === 'POST') {
-    postSettings(req, res, headers).catch(() => {
+  if (post) {
+    post(req, res, headers).catch(() => {
       if (!res.headersSent) res.writeHead(500, headers);
       res.end();
     });

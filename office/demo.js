@@ -118,12 +118,15 @@ const startDemo = function () {
 };
 
 const DEMO_WORK = [['On a Mergestorm machine'], ['Running tests here', 'Also on a Mergestorm machine'], ['Building'], ['Dev server'], ['Running tests', 'Dev server'], ['Checking code'], ['Driving a browser', 'Dev server'], ['Processing video']];
+const DEMO_LEFT = new Map([[1, { id: 'left1', text: 'test browser, 3 h' }], [6, { id: 'left6', text: 'dev server, 2 days' }]]), DEMO_STOP_MS = 900;
+const demoStopped = new Set(['']);
 let demoTurn = 0;
 const demoLoad = function () {
   const turn = demoTurn++;
   const machine = { cores: 10, memory: 32 * GIB };
   const rooms = new Map(S.rooms.map((r) => [r.id, r]));
-  const sessions = (S.last ? S.last.agents : []).map((a) => {
+  const sessions = (S.last ? S.last.agents : []).map((a, i) => {
+    const left = DEMO_LEFT.get(i);
     const h = hash(a.id), room = rooms.get(a.room), offAir = !!(room && room.offAir), busy = a.state === 'working';
     const wobble = 1 + 0.35 * Math.sin(turn * 0.9 + h % 7);
     const cpu = busy ? (20 + h % 240) * wobble : 0.4 + (h % 20) / 10;
@@ -131,7 +134,7 @@ const demoLoad = function () {
     const disk = busy ? (h % 90) / 10 * wobble * MIB : 0;
     const weight = cpu / (machine.cores * 100) + memory / machine.memory + disk / DISK_SCALE;
     const doing = busy ? DEMO_WORK[h % DEMO_WORK.length] : [a.approval ? 'Waiting for approval' : 'Idle'];
-    return { id: a.id, name: offAir && room ? room.label : (!S.set.anonymize && a.title) || a.name, project: offAir || !room ? '' : room.label, cpu, memory, disk, doing: offAir ? ['Name hidden'] : doing, heavy: weight >= 0.12, weight };
+    return { id: a.id, name: offAir && room ? room.label : (!S.set.anonymize && a.title) || a.name, project: offAir || !room ? '' : room.label, cpu, memory, disk, doing: offAir ? ['Name hidden'] : doing, left: left && !offAir && !demoStopped.has(left.id) ? left : null, heavy: weight >= 0.12, weight };
   }).sort((a, b) => b.weight - a.weight);
   const sum = (key) => sessions.reduce((n, s) => n + s[key], 0);
   return { machine, total: { cpu: sum('cpu'), memory: sum('memory'), disk: sum('disk') }, sessions };

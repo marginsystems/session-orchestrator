@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { archiveCleaner, findLeftovers, identity, leftoverTools, parseTree } from '../lib/leftovers.mjs';
+import { ageText, archiveCleaner, findLeftovers, identity, leftoverCache, leftoverTools, parseTree, stoppable } from '../lib/leftovers.mjs';
 
 const ME = 501;
 const STARTED = 'Wed Dec 23 20:00:00 2026';
@@ -90,6 +90,49 @@ test('the clean-up waits for a second look and stops only what archived sessions
   await sweep();
   assert.deepEqual(stopped, ['a'], 'a session that was opened again starts over');
   assert.deepEqual(lines, ['stopped dev (1 processes) of the archived session "Work a"']);
+});
+
+test('ages read like a person would say them', () => {
+  assert.deepEqual([10, 59 * 60000, 60 * 60000, 47 * 3600000, 50 * 3600000].map(ageText), ['1 min', '59 min', '1 h', '47 h', '2 days']);
+});
+
+test('what a Stop button stops is named by exactly what was on screen', () => {
+  const piece = (id, owner, age = 2 * 3600000) => ({ id, owner, title: '', cli: '', running: true, archived: false, kinds: ['dev'], program: 'node', age, processes: [] });
+  const idOf = (list) => stoppable(list).get('a')?.id;
+  assert.equal(idOf([piece('1', 'a'), piece('2', 'a'), piece('3', 'b')]), idOf([piece('2', 'a'), piece('1', 'a')]));
+  assert.notEqual(idOf([piece('1', 'a')]), idOf([piece('1', 'a'), piece('2', 'a')]));
+  assert.equal(idOf([piece('1', 'a', 1000)]), undefined);
+});
+
+test('the page never waits for a look at leftovers, and one look serves many pages', async () => {
+  let now = 0, looks = 0;
+  const cache = leftoverCache({ read: async () => { looks++; return [{ id: String(looks), owner: '', title: '', cli: '', running: false, archived: false, kinds: [], program: '', age: 0, processes: [] }]; }, clock: () => now });
+  assert.deepEqual(cache.recent(), []);
+  assert.deepEqual(cache.recent(), []);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(cache.recent()[0].id, '1');
+  now = 13000;
+  assert.equal(cache.recent()[0].id, '1');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(cache.recent()[0].id, '2');
+  assert.equal(looks, 2);
+});
+
+test('the age counts from when a process was let go, not from when it started', async () => {
+  const start = Date.parse(STARTED), hour = 3600 * 1000;
+  const server = (pid, parent) => `${pid} ${parent} 501 ${STARTED} node server${pid}.js`;
+  const session = `50 1 501 ${STARTED} /opt/claude --resume`, shell = `30 1 501 ${STARTED} /bin/zsh -c x`;
+  let now = start + 5 * hour;
+  let tree = [session, server(20, 50), server(21, 1), shell, server(31, 30)];
+  const tools = leftoverTools({ readTree: async () => parseTree(tree.join('\n')), readStarters: async (list) => new Map(list.map((pid) => [pid, by('open')])), clock: () => now, user: ME, self: 9 });
+  const live = new Map([['open', { uuid: 'open', local: 'local_open', pid: 50 }]]), desktop = Object.assign(new Map(RECORDS.map((r) => [r.local, r])), { available: true });
+  const ages = async () => Object.fromEntries((await tools.read({ live, running: new Set([50]), desktop })).map((l) => [l.id.split('@')[0], l.age / hour]));
+  assert.deepEqual(await ages(), { 21: 5, 30: 5 });
+  now += hour;
+  tree = [session, server(20, 1), server(21, 1), server(31, 1)];
+  assert.deepEqual(await ages(), { 20: 0, 21: 6, 31: 6 });
+  now += hour;
+  assert.deepEqual(await ages(), { 20: 1, 21: 7, 31: 7 });
 });
 
 test('a reused process number is never stopped', async () => {

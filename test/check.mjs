@@ -994,6 +994,67 @@ const loadJob = async () => {
   say('load ok');
 };
 
+const leftoverJob = async () => {
+  const home = mkdtempSync(join(tmpdir(), 'so-left-'));
+  makeFixture(home);
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const leave = (local, title, extra) => {
+    const cli = randomUUID();
+    writeDesktop(home, local, cli, { title, cwd: '/work/beacon', ...extra });
+    const env = { ...process.env, SESSION_ORCHESTRATOR_KEEP: '', CLAUDE_CODE_SESSION_ID: cli, CLAUDE_CODE_HOST_SESSION_ID: local };
+    return Number(execFileSync('sh', ['-c', '"$0" -e "setInterval(() => {}, 1000)" > /dev/null 2>&1 & echo $!', process.execPath], { env }).toString());
+  };
+  const shut = leave('local_left1', 'Try the new menu'), kept = leave('local_left2', 'Draw the map'), archived = leave('local_left3', 'Sort the mail', { isArchived: true });
+  try {
+    const port = await freePort(), cleaning = await freePort();
+    await startServer(home, port);
+    await serverReady(port);
+    const ask = async () => JSON.parse((await httpReq(port, { path: '/load.json' })).text).sessions.filter((s) => s.left);
+    let rows = await ask();
+    for (let i = 0; i < 20 && rows.length < 3; i++) { await sleep(1000); rows = await ask(); }
+    check(rows.map((s) => [s.name, s.doing.join(), s.left.text.replace(/\d+/, 'n')].join(' ')).sort().join() === 'Draw the map Closed node, n min,Sort the mail Archived node, n min,Try the new menu Closed node, n min', `leftover rows ${JSON.stringify(rows)}`);
+    await startServer(home, cleaning, ['--clean-up']);
+    const id = rows.find((s) => s.name === 'Try the new menu')?.left.id;
+    const post = (origin, body) => httpReq(port, { method: 'POST', path: '/stop', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) });
+    const own = `http://127.0.0.1:${port}`;
+    check((await post('http://example.com', { id })).status === 403 && (await post(own, { id: 'other' })).status === 409 && alive(shut), 'a foreign page or a wrong id can stop a process');
+    const { ctx, page, errors } = await open(1280, 720, 1, `${own}/?onboarding=0#load`, 300);
+    const row = page.locator('.row', { hasText: 'Try the new menu' });
+    await row.locator('.left:not([inert]) .stop').click({ timeout: 20000 });
+    check(await realUntil(() => !alive(shut)), 'the Stop button did not stop the leftover');
+    check(await settle(page, () => !window.__office.usage().rows.some((r) => r.name === 'Try the new menu')), 'the stopped session is still listed');
+    check(errors.length === 0, 'leftover console errors ' + errors.join('|'));
+    await ctx.close();
+    for (let i = 0; i < 60 && alive(archived); i++) await sleep(1000);
+    check(!alive(archived), 'the clean-up left what an archived session started');
+    check(alive(kept), 'the clean-up stopped what an open session started');
+  } finally {
+    for (const pid of [shut, kept, archived]) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    rmSync(home, { recursive: true, force: true });
+  }
+  say('leftovers ok');
+};
+
+async function stopRun(page, tag) {
+  const rowsNow = async () => (await ev(page, () => window.__office.usage())).rows;
+  const before = await rowsNow();
+  const marked = before.filter((r) => r.left);
+  check(marked.length === 2 && marked.every((r) => /^Left over: (test browser, 3 h|dev server, 2 days)$/.test(r.left) && r.stop === 'Stop'), `${tag} leftovers ${JSON.stringify(marked)}`);
+  const boxes = await ev(page, () => [...document.querySelectorAll('.left')].map((el) => { const b = el.querySelector('button').getBoundingClientRect(), t = el.querySelector(':scope > .slot').getBoundingClientRect(), r = el.closest('.row').getBoundingClientRect(); return { inert: el.inert, w: b.width, h: b.height, gap: t.left - b.right, inside: b.top >= r.top + 38 && b.bottom <= r.bottom && t.right <= r.right }; }));
+  check(boxes.filter((b) => !b.inert).length === 2 && boxes.every((b) => b.inert || (b.w === 80 && b.h === 28 && b.gap === 12 && b.inside)), `${tag} stop buttons ${JSON.stringify(boxes)}`);
+  await page.locator('.left:not([inert]) .stop').first().click();
+  const seen = [];
+  const closed = () => seen.length > 0 && seen[seen.length - 1].filter((r) => r.open > 0).length === 1;
+  for (let i = 0; i < 400 && !closed(); i++) { await sleep(10); await adv(page, 1 / 60); seen.push(await rowsNow()); }
+  const fading = seen.map((rows) => rows.find((r) => r.stop === 'Stopping')).filter(Boolean);
+  check(new Set(fading.map((r) => r.stopMix)).size > 8, `${tag} the button label swaps in ${new Set(fading.map((r) => r.stopMix)).size} frames`);
+  const own = seen.map((rows) => rows.find((r) => r.id === fading[0]?.id)).filter(Boolean);
+  const moves = own.slice(1).map((r, i) => Math.abs(r.open - own[i].open));
+  const end = own[own.length - 1];
+  check(closed() && end?.open === 0 && end.left === '' && moves.filter(Boolean).length > 12 && Math.max(...moves) < 5, `${tag} the leftover line closes in ${moves.filter(Boolean).length} frames, largest ${Math.max(...moves)}`);
+  check((await rowsNow()).filter((r) => r.left).length === 1, `${tag} one leftover should be left`);
+}
+
 async function tabsRun(vw, vh, dpr, tag) {
   const { ctx, page, errors } = await open(vw, vh, dpr, demoUrl('seed=3&sim=0&autofocus=0&chaos=0'));
   const look = () => ev(page, () => { const of = (id) => { const el = document.getElementById(id), c = getComputedStyle(el); return { shown: c.visibility === 'visible' ? Number(c.opacity) : 0, inert: el.inert }; }; return { stage: of('stage'), load: of('load'), mark: document.getElementById('mark').getBoundingClientRect().x, view: window.__office.view() }; });
@@ -1007,12 +1068,14 @@ async function tabsRun(vw, vh, dpr, tag) {
   check(path.filter((p) => p.mark > before.mark + 4 && p.mark < before.mark + 84).length >= 4, `${tag} tab marker jumps`);
   const after = path[path.length - 1];
   check(after.stage.shown === 0 && after.stage.inert && after.load.shown === 1 && !after.load.inert, `${tag} load tab did not finish: ${JSON.stringify(after)}`);
-  const size = await ev(page, () => { const el = document.getElementById('load'), rows = [...document.querySelectorAll('.row')].map((r) => r.getBoundingClientRect()); return { rows: rows.length, gaps: rows.map((r) => r.y).sort((a, b) => a - b).map((y, i, all) => (i ? y - all[i - 1] : 40)), width: rows[0].width, vw: innerWidth, side: el.scrollWidth - el.clientWidth, scrollers: [...el.querySelectorAll('*')].filter((x) => /auto|scroll/.test(getComputedStyle(x).overflowY)).length, cut: [...document.querySelectorAll('.line > span:not(.slot), .meter span')].filter((s) => s.scrollWidth > s.clientWidth + 1).length }; });
-  check(size.rows === 10 && size.gaps.every((g) => Math.abs(g - 40) < 0.6), `${tag} rows ${size.rows} gaps ${size.gaps}`);
+  const size = await ev(page, () => { const el = document.getElementById('load'), rows = [...document.querySelectorAll('.row')].map((r) => r.getBoundingClientRect()).sort((a, b) => a.y - b.y); return { rows: rows.length, top: rows[0].y - document.getElementById('rows').getBoundingClientRect().y, gaps: rows.slice(1).map((r, i) => r.y - rows[i].bottom), heights: rows.map((r) => r.height), width: rows[0].width, vw: innerWidth, side: el.scrollWidth - el.clientWidth, scrollers: [...el.querySelectorAll('*')].filter((x) => /auto|scroll/.test(getComputedStyle(x).overflowY)).length, cut: [...document.querySelectorAll('.line > span:not(.slot), .meter span')].filter((s) => s.scrollWidth > s.clientWidth + 1).length }; });
+  check(size.rows === 10 && Math.abs(size.top) < 0.6 && size.gaps.every((g) => Math.abs(g - 2) < 0.6) && size.heights.every((h) => Math.abs(h - 38) < 0.6 || Math.abs(h - 70) < 0.6), `${tag} rows ${size.rows} gaps ${size.gaps} heights ${size.heights}`);
   check(size.side === 0 && size.scrollers === 0 && size.width <= Math.min(size.vw, 960) && size.cut === 0, `${tag} load layout ${JSON.stringify(size)}`);
   await page.screenshot({ path: join(SHOTS, `load-${tag}.png`) });
   const marks = await ev(page, () => [...document.querySelectorAll('.what > span:first-child')].map((el) => { const svg = el.querySelector('svg'), box = svg?.getBoundingClientRect(); return { text: el.textContent, marks: el.querySelectorAll('svg').length, w: box?.width ?? 0, h: box?.height ?? 0 }; }));
   check(marks.some((m) => m.marks) && marks.every((m) => m.marks === (m.text.includes('Mergestorm machine') ? 1 : 0)) && marks.filter((m) => m.marks).every((m) => Math.abs(m.w - 11.5) < 0.1 && Math.abs(m.h - 11) < 0.1), `${tag} Mergestorm mark ${JSON.stringify(marks)}`);
+  await stopRun(page, tag);
+  await page.evaluate('clearInterval(LOAD.timer)');
   const fake = (order) => ({ machine: { cores: 10, memory: 32 * 1024 ** 3 }, total: { cpu: 300, memory: 4e9, disk: null }, sessions: order.map((id, i) => ({ id, name: 'Session ' + id, project: 'app', cpu: 200 - i * 90, memory: (3 - i) * 5e8, disk: null, doing: [i ? 'Idle' : 'Building'], heavy: i === 0, weight: 0.3 - i * 0.1 })) });
   await ev(page, (v) => { window.__office.usage(v); }, fake(['a', 'b', 'c']));
   await adv(page, 2);
@@ -1038,7 +1101,7 @@ async function tabsRun(vw, vh, dpr, tag) {
   await ev(page, () => { window.__office.view('load'); });
   await adv(page, 1.5);
   const air = (await ev(page, () => window.__office.usage())).rows;
-  check(air.length === 10 && air.every((r) => /^(dashboard|gateway|infra|docs)$/.test(r.name) && /^(Heavy · )?Name hidden$/.test(r.what)), `${tag} streamer mode rows ${air.map((r) => r.name + ' ' + r.what)}`);
+  check(air.length === 10 && air.every((r) => /^(dashboard|gateway|infra|docs)$/.test(r.name) && /^(Heavy · )?Name hidden$/.test(r.what) && r.left === ''), `${tag} streamer mode rows ${air.map((r) => r.name + ' ' + r.what)}`);
   check(errors.length === 0, `${tag} tabs console errors ${errors.join('|')}`);
   await ctx.close();
 }
@@ -1921,7 +1984,7 @@ add('gone', ['server'], goneJob, true);
 add('check-in', ['server'], checkInJob, true);
 add('permissions', ['server'], permissionJob, true);
 add('live', ['live'], liveJob, true);
-add('load', ['load', 'server'], loadJob, true);
+add('load', ['load', 'server'], async () => { await loadJob(); await leftoverJob(); }, true);
 for (const dpr of [1, 2]) for (const [w, h] of [[1720, 1000], [1280, 720], [390, 844]]) add(`tabs ${w}x${dpr}`, ['load', 'ui'], () => tabsRun(w, h, dpr, `t${w}x${dpr}`), dpr === 1);
 add('leave l1280', ['leave', 'ui'], () => leaveCheck(1280, 720, 'l1280'), true);
 add('leave l390', ['leave', 'ui'], () => leaveCheck(390, 844, 'l390'));
