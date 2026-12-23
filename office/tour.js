@@ -38,7 +38,7 @@ const enterStep = function (i) {
   stageEl.scrollTop = 0;
   if (i === 4) { const tok = T.token; spawn(tourSummon(tok)); }
   UI.dirty = true;
-  UI.refocus = 'next';
+  refocus('next');
 };
 
 const tourNext = function () {

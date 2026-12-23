@@ -11,7 +11,7 @@ const icon = function (c, name, x, y, col) { const g = ICON[name]; c.drawImage(b
 let uctx = context2d(uc);
 const U = { u: 2, W: 0, H: 0 };
 const newDrag = (id, pid, y, order) => ({ id, pid, y0: y, y, order, moved: false });
-const UI = { settings: false, tour: TYPE_ONLY ? newTour() : null, drag: TYPE_ONLY ? newDrag('', 0, 0, ['']) : null, scroll: 0, items: TYPE_ONLY ? [{ id: '', kind: '', x: 0, y: 0, w: 0, h: 0 }] : [], geo: TYPE_ONLY ? { x: 0, y: 0, w: 0, h: 0, ix: 0, iw: 0, listY: 0, rows: 0, n: 0, rooms: [{ id: '', label: '' }], optY: 0, speedY: 0, soundY: 0, resetY: 0 } : null, dialog: TYPE_ONLY ? { x: 0, y: 0, w: 0, h: 0, lines: [''] } : null, strip: TYPE_ONLY ? { x: 0, y: 0, w: 0, h: 0 } : null, dirty: true, focusId: '', refocus: TYPE_ONLY ? '' : null };
+const UI = { settings: false, tour: TYPE_ONLY ? newTour() : null, drag: TYPE_ONLY ? newDrag('', 0, 0, ['']) : null, scroll: 0, items: TYPE_ONLY ? [{ id: '', kind: '', x: 0, y: 0, w: 0, h: 0 }] : [], geo: TYPE_ONLY ? { x: 0, y: 0, w: 0, h: 0, ix: 0, iw: 0, listY: 0, rows: 0, n: 0, rooms: [{ id: '', label: '' }], optY: 0, speedY: 0, soundY: 0, resetY: 0 } : null, dialog: TYPE_ONLY ? { x: 0, y: 0, w: 0, h: 0, lines: [''] } : null, strip: TYPE_ONLY ? { x: 0, y: 0, w: 0, h: 0 } : null, dirty: true, focusId: '', refocus: TYPE_ONLY ? { id: '', from: document.activeElement } : null };
 const RH = 13;
 const TICK_W = 14;
 
@@ -121,7 +121,8 @@ const uiActive = function () { return VIEW.now === 'agents' && !!(UI.settings ||
 
 const syncHit = function () {
   const prev = document.activeElement instanceof HTMLElement && hitEl.contains(document.activeElement) ? document.activeElement.dataset.id : null;
-  const want = UI.refocus || prev;
+  const active = document.activeElement;
+  const want = UI.refocus && (active === UI.refocus.from || active === document.body) ? UI.refocus.id : prev;
   UI.refocus = null;
   const k = U.u / (window.devicePixelRatio || 1);
   hitEl.setAttribute('role', UI.settings || UI.tour ? 'dialog' : 'presentation');
@@ -226,11 +227,13 @@ const setOrder = function (ids) {
   UI.dirty = true;
 };
 
+const refocus = function (id) { UI.refocus = { id, from: document.activeElement }; };
+
 const moveRoom = function (id, d, focusKind) {
   const ids = listIds(), i = ids.indexOf(id), j = i + d;
   if (i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
-  UI.refocus = (focusKind || (d < 0 ? 'up:' : 'down:')) + id;
+  refocus((focusKind || (d < 0 ? 'up:' : 'down:')) + id);
   setOrder(ids);
   if (UI.geo) {
     if (j < UI.scroll) UI.scroll = j;
@@ -240,7 +243,7 @@ const moveRoom = function (id, d, focusKind) {
 
 const toggleAir = function (id, focusKind) {
   const cur = S.set.onAir;
-  UI.refocus = focusKind + id;
+  refocus(focusKind + id);
   saveSet({ onAir: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-64) });
   if (!SERVER && S.last) applyState(S.last);
   UI.dirty = true;
@@ -254,7 +257,7 @@ const act = function (it) {
   else if (it.kind === 'toggle') {
     saveSet({ [it.key]: !S.set[it.key] });
     if (!SERVER && S.last && it.key !== 'sound') applyState(S.last);
-    if (it.key === 'streamer') UI.refocus = it.id;
+    if (it.key === 'streamer') refocus(it.id);
     UI.dirty = true;
   } else if (it.kind === 'speed') { saveSet({ speed: it.v }); UI.dirty = true; }
   else if (it.kind === 'reset') resetOnboarding();
@@ -265,7 +268,7 @@ const act = function (it) {
 const openSettings = function () {
   fetchRealLabels();
   UI.settings = true; UI.scroll = 0; UI.dirty = true;
-  UI.refocus = S.rooms.length ? 'row:' + S.rooms[0].id : 'close';
+  refocus(S.rooms.length ? 'row:' + S.rooms[0].id : 'close');
   gearEl.setAttribute('aria-expanded', 'true');
 };
 const closeSettings = function () {

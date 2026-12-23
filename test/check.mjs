@@ -1209,7 +1209,14 @@ const liveJob = async () => {
         check(await ev(page, (id) => document.activeElement?.getAttribute('data-id') === id, `${kind}:${rid}`), `steady: focus left ${kind}:${rid} after a click`);
       }
     }
-    await page.locator(`[data-id="row:${rid}"]`).focus();
+    await ev(page, (id) => {
+      const control = (kind) => document.querySelector(`[data-id="${kind}:${id}"]`);
+      control('down').click();
+      control('up').click();
+      control('row').focus();
+    }, rid);
+    await sleep(200);
+    check(await ev(page, (id) => document.activeElement?.getAttribute('data-id') === id, `row:${rid}`), 'steady: focus went back to a button after it moved to the row');
     for (const key of ['ArrowUp', 'ArrowDown']) {
       await poke();
       await page.keyboard.press(key);
