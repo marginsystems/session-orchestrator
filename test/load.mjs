@@ -5,7 +5,7 @@ import { cpuPercent, loadReader, ownerByFolder, ownersByTree, parseProcesses } f
 import { loadText, loadView } from '../lib/load.mjs';
 import { roomId } from '../lib/sessions.mjs';
 
-const GB = 1024 ** 3;
+const GB = 1024 ** 3, MB = 1024 ** 2;
 const ME = 501;
 const row = (pid, parent, percent, megabytes, time, command, user = ME) => `${pid} ${parent} ${user} ${percent} ${megabytes * 1024} ${time} ${command}`;
 const settings = { order: new Array(), anonymize: false, titles: false, speed: 1, sound: false, onboardedAt: null, streamer: false, onAir: new Array() };
@@ -80,20 +80,20 @@ test('CPU is the time used since the last reading', () => {
 const numbersOf = (line) => line.replace(/^((?:\S+ ){6})(\S+).*$/, (_, numbers, program) => numbers + program.split('/').pop());
 const commandsOf = (lines) => new Map(lines.map((line) => [Number(line.split(' ')[0]), line.split(' ').slice(6).join(' ')]));
 
-function machine(steps, folders = {}, disk = new Array(), overrides = {}) {
+function machine(steps, folders = {}, usage = new Array(), overrides = {}) {
   let step = -1, count = -1, now = 1000;
-  const asked = { commands: new Array(), folders: new Array(), disk: new Array() };
+  const asked = { commands: new Array(), folders: new Array(), usage: new Array() };
   const current = () => steps[Math.min(step, steps.length - 1)];
   const read = loadReader({
     clock: () => now,
     user: ME,
     self: 900,
-    hasDisk: disk.length > 0,
+    hasUsage: usage.length > 0,
     machine: { cores: 10, memory: 20 * GB },
     readProcesses: async () => { step++; return current().map(numbersOf).join('\n'); },
     readCommands: async (pids) => { asked.commands.push(pids); const all = commandsOf(current()); return new Map(pids.map((p) => [p, all.get(p) ?? ''])); },
     readFolders: async (pids) => { asked.folders.push(pids); return new Map(pids.filter((p) => folders[p]).map((p) => [p, folders[p]])); },
-    readDisk: async (pids) => { asked.disk.push(pids); return new Map(Object.entries(disk[Math.min(++count, disk.length - 1)] ?? {}).map(([p, bytes]) => [Number(p), bytes])); },
+    readUsage: async (pids) => { asked.usage.push(pids); return new Map(Object.entries(usage[Math.min(++count, usage.length - 1)] ?? {}).map(([p, counts]) => [Number(p), counts])); },
     ...overrides,
   });
   const next = async (sessions, wait = 4000) => {
@@ -148,16 +148,39 @@ test('a slow folder lookup never holds a reading up', async () => {
   assert.deepEqual([found.ready, found.groups.get('one')?.processes, release.length], [true, 2, 1]);
 });
 
-test('disk speed comes from two counts, only for processes that did something', async () => {
+test('disk speed comes from two counts, and idle processes are counted less often', async () => {
   const sessions = [{ uuid: 'one', pid: 10, cwd: '/work/app' }];
   const at = (time) => [row(10, 1, 5, 100, time, 'claude'), row(11, 10, 0, 10, '0:01.00', 'sleep 100')];
-  const m = machine([at('0:01.00'), at('0:02.00'), at('0:03.00')], {}, [{ 10: 1000 }, { 10: 9000 }, { 10: 9000 }]);
-  assert.deepEqual([await m.next(sessions)].map((r) => [r.disk, r.ready]), [[false, false]]);
+  const counts = (disk) => ({ 10: { memory: 300 * MB, disk }, 11: { memory: 2 * GB, disk: 0 } });
+  const m = machine([at('0:01.00'), at('0:02.00'), at('0:03.00'), at('0:04.00')], {}, [counts(1000), counts(9000), counts(9000)]);
+  const first = await m.next(sessions);
+  assert.deepEqual([first.disk, first.ready, first.groups.get('one')?.memory], [false, false, 110 * MB]);
   await m.next(sessions);
   const third = await m.next(sessions);
   assert.deepEqual([third.disk, third.ready], [true, true]);
   assert.equal(third.groups.get('one')?.disk, 2000);
-  assert.deepEqual(m.asked.disk, [[10], [10], [10]]);
+  assert.deepEqual(m.asked.usage, [[10, 11], [10], [10]]);
+  await m.next(sessions, 30000);
+  assert.deepEqual(m.asked.usage[3], [10, 11]);
+});
+
+test('the disk speed of an idle process is spread over the time since its own last count', async () => {
+  const sessions = [{ uuid: 'one', pid: 10, cwd: '/work/app' }];
+  const idle = [row(10, 1, 0, 100, '0:01.00', 'claude'), row(11, 10, 0, 10, '0:01.00', 'node server.mjs')];
+  const at = (disk) => ({ 11: { memory: 10 * MB, disk } });
+  const m = machine([idle], {}, [at(0), ...new Array(7).fill({}), at(32000)]);
+  for (let i = 0; i < 9; i++) await m.next(sessions);
+  assert.equal((await m.next(sessions)).groups.get('one')?.disk, 1000);
+});
+
+test('memory that was swapped out still counts, and can make a session heavy', async () => {
+  const sessions = [{ uuid: 'one', pid: 10, cwd: '/work/app' }];
+  const at = (time) => [row(10, 1, 0, 100, time, 'claude'), row(11, 10, 0, 5, '0:01.00', 'node server.mjs')];
+  const m = machine([at('0:01.00'), at('0:01.00'), at('0:01.00')], {}, [{ 10: { memory: 200 * MB, disk: 0 }, 11: { memory: 3 * GB, disk: 0 } }]);
+  const heavy = [];
+  for (let i = 0; i < 3; i++) heavy.push((await m.next(sessions)).groups.get('one'));
+  assert.equal(heavy[2]?.memory, 3 * GB + 200 * MB);
+  assert.deepEqual(heavy.map((g) => g?.heavy), [false, true, true]);
 });
 
 test('readings are shared, and a session stays heavy until it clearly is not', async () => {
