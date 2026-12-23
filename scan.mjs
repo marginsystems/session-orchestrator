@@ -2,13 +2,16 @@ import { createServer } from 'node:http';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { request } from 'node:http';
+import { homedir } from 'node:os';
 import { join, basename, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { isHumanPrompt } from './lib/prompts.mjs';
 import { DATA_DIR, PROJECTS, readRange, readTail, desktopSessions, openRecords, roomId, roomRoot, roomLabel } from './lib/sessions.mjs';
 import { SETTINGS_MAX_BYTES, loadSettings, priorityRank, saveSettings, validateSettings } from './lib/settings.mjs';
-import { liveSessions } from './lib/live.mjs';
+import { liveSessions, sessionPids } from './lib/live.mjs';
+import { archiveCleaner, leftoverTools } from './lib/leftovers.mjs';
+import { DASHBOARD_LOG, installDashboard, keepDashboardCurrent, uninstallDashboard } from './lib/dashboard-service.mjs';
 import { roster } from './lib/roster.mjs';
 import { loadReader } from './lib/processes.mjs';
 import { loadText, loadView } from './lib/load.mjs';
@@ -609,16 +612,37 @@ if (flag('--next-info')) {
   process.exit(0);
 }
 
-if (flag('--ensure')) {
-  if (!(await probe())) {
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv.filter((a) => a !== '--ensure')], { detached: true, stdio: 'ignore' });
-    child.unref();
-    let exited = false;
-    child.on('exit', () => { exited = true; });
-    const giveUp = Date.now() + START_MS;
-    while (!(await probe()) && !exited && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 150));
+async function whenRunning(gone = () => false) {
+  const giveUp = Date.now() + START_MS;
+  while (!(await probe()) && !gone() && Date.now() < giveUp) await new Promise((r) => setTimeout(r, 150));
+  return probe();
+}
+
+if (flag('--install')) {
+  if (process.platform !== 'darwin') {
+    console.error('--install sets up a macOS launch agent. Elsewhere, keep "node scan.mjs --clean-up" running yourself.');
+    process.exit(1);
   }
-  console.log((await probe()) ? `session-orchestrator is running at ${URL_BASE}` : `could not start session-orchestrator on port ${OPTS.port}`);
+  await installDashboard(HERE, OPTS.port);
+  const up = await whenRunning();
+  (up ? console.log : console.error)(up ? `session-orchestrator is running at ${URL_BASE}, starts when you log in and stops what archived sessions leave behind. Log: ${DASHBOARD_LOG}` : `session-orchestrator did not start. Log: ${DASHBOARD_LOG}`);
+  process.exit(up ? 0 : 1);
+}
+
+if (flag('--uninstall')) {
+  uninstallDashboard();
+  console.log('session-orchestrator is stopped and no longer starts when you log in.');
+  process.exit(0);
+}
+
+if (flag('--ensure')) {
+  let exited = false;
+  if (!(await keepDashboardCurrent(HERE, OPTS.port)) && !(await probe())) {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv.filter((a) => a !== '--ensure')], { detached: true, stdio: 'ignore', cwd: homedir(), env: { ...process.env, SESSION_ORCHESTRATOR_KEEP: '1' } });
+    child.unref();
+    child.on('exit', () => { exited = true; });
+  }
+  console.log((await whenRunning(() => exited)) ? `session-orchestrator is running at ${URL_BASE}` : `could not start session-orchestrator on port ${OPTS.port}`);
   process.exit(0);
 }
 
@@ -632,8 +656,16 @@ if (OPTS.once) {
 let snapshot = scan();
 const SCAN_PAUSE_MS = 2000;
 const SCAN_REST = 3;
+const REST_AFTER_S = Number(opt('--rest-after', '60'));
+const UNWATCHED_MS = (Number.isFinite(REST_AFTER_S) && REST_AFTER_S > 0 ? REST_AFTER_S : 60) * 1000;
+let askedAt = Date.now();
+let resting = false;
 
 function rescan() {
+  if (Date.now() - askedAt > UNWATCHED_MS) {
+    resting = true;
+    return;
+  }
   const started = performance.now();
   try {
     snapshot = scan();
@@ -641,6 +673,29 @@ function rescan() {
   setTimeout(rescan, Math.max(SCAN_PAUSE_MS, (performance.now() - started) * SCAN_REST)).unref();
 }
 setTimeout(rescan, SCAN_PAUSE_MS).unref();
+
+function watched() {
+  askedAt = Date.now();
+  if (!resting) return;
+  resting = false;
+  scanned = false;
+  rescan();
+}
+
+const leftovers = leftoverTools();
+const readLeftovers = () => leftovers.read({ live: liveSessions(), running: sessionPids(), desktop: desktopSessions() });
+const CLEAN_MS = 30 * 1000;
+const sweep = archiveCleaner({ read: readLeftovers, stop: leftovers.stop, log: (line) => console.log(new Date().toISOString() + ' ' + line) });
+
+async function cleanUp() {
+  try {
+    await sweep();
+  } catch (e) {
+    console.error(new Date().toISOString() + ' clean-up failed: ' + (e instanceof Error ? e.message : e));
+  }
+  setTimeout(cleanUp, CLEAN_MS).unref();
+}
+if (flag('--clean-up')) void cleanUp();
 
 const sameOrigin = (req) => {
   const origin = req.headers.origin;
@@ -721,9 +776,11 @@ const server = createServer((req, res) => {
       res.end();
     });
   } else if (path === '/state.json') {
+    watched();
     res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(snapshot));
   } else if (path === '/load.json') {
+    watched();
     currentLoad().then((view) => {
       res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(view));

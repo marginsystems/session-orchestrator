@@ -1,11 +1,10 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { homedir } from 'node:os';
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { askAboutSessions, sendToSession } from './lib/claude-cli.mjs';
 import { roster } from './lib/roster.mjs';
 import { markSeen, readSeen } from './lib/seen.mjs';
+import { copyApp, removeService, stableNode, startService } from './lib/service.mjs';
 import { DATA_DIR } from './lib/sessions.mjs';
 import { loadSettings } from './lib/settings.mjs';
 import { slackCall, slackSocket } from './lib/slack-api.mjs';
@@ -18,7 +17,6 @@ const FOCUS_FILE = join(DATA_DIR, 'focus.json');
 const APP_DIR = join(DATA_DIR, 'slack-app');
 const LOG_FILE = join(DATA_DIR, 'slack.log');
 const LABEL = 'com.marginsystems.session-orchestrator.slack';
-const PLIST = join(homedir(), 'Library', 'LaunchAgents', LABEL + '.plist');
 const KEYS = { SLACK_BOT_TOKEN: /^xoxb-/, SLACK_APP_TOKEN: /^xapp-/, SLACK_CHANNEL: /^[CG][A-Z0-9]+$/, SLACK_USER: /^[UW][A-Z0-9]+$/ };
 const FOLLOW_TICK_MS = 15 * 1000;
 
@@ -42,54 +40,16 @@ function readEnv() {
   return env;
 }
 
-const xml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const launchctl = (...args) => execFileSync('launchctl', args, { stdio: 'pipe' });
-const domain = () => 'gui/' + (process.getuid?.() ?? 0);
-
-function stop() {
-  try {
-    launchctl('bootout', domain() + '/' + LABEL);
-  } catch {}
-}
-
 async function install() {
   if (process.platform !== 'darwin') fail('--install sets up a macOS launch agent. Elsewhere, keep "node slack.mjs" running yourself.');
   readEnv();
-  mkdirSync(APP_DIR, { recursive: true, mode: 0o700 });
-  cpSync(join(HERE, 'lib'), join(APP_DIR, 'lib'), { recursive: true });
-  cpSync(join(HERE, 'slack.mjs'), join(APP_DIR, 'slack.mjs'));
-  const args = [process.execPath, join(APP_DIR, 'slack.mjs')].map((a) => `<string>${xml(a)}</string>`).join('');
-  mkdirSync(dirname(PLIST), { recursive: true });
-  writeFileSync(PLIST, `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>${LABEL}</string>
-<key>ProgramArguments</key><array>${args}</array>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(process.env.PATH || '')}</string></dict>
-<key>RunAtLoad</key><true/>
-<key>KeepAlive</key><true/>
-<key>ProcessType</key><string>Interactive</string>
-<key>ThrottleInterval</key><integer>30</integer>
-<key>StandardOutPath</key><string>${xml(LOG_FILE)}</string>
-<key>StandardErrorPath</key><string>${xml(LOG_FILE)}</string>
-</dict></plist>
-`);
-  stop();
-  for (let attempt = 0; ; attempt++) {
-    try {
-      launchctl('bootstrap', domain(), PLIST);
-      break;
-    } catch (e) {
-      if (attempt >= 10) throw e;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-  }
+  copyApp(HERE, APP_DIR, ['lib', 'slack.mjs']);
+  await startService({ label: LABEL, command: [stableNode(), join(APP_DIR, 'slack.mjs')], log: LOG_FILE });
   console.log('The Slack bridge is running and starts again by itself. Log: ' + LOG_FILE);
 }
 
 function uninstall() {
-  stop();
-  if (existsSync(PLIST)) unlinkSync(PLIST);
+  removeService(LABEL);
   console.log('The Slack bridge is stopped. Your tokens are still in ' + ENV_FILE);
 }
 

@@ -150,7 +150,7 @@ test('the session that started a process is read from its environment', async ()
   try {
     await new Promise((resolve) => setTimeout(resolve, 300));
     const found = await readStarters([child.pid ?? 0, other.pid ?? 0]);
-    assert.deepEqual([found.get(child.pid ?? 0), found.get(other.pid ?? 0)], [{ uuid: 'uuid-7', local: 'local_7' }, { uuid: '', local: '' }]);
+    assert.deepEqual([found.get(child.pid ?? 0), found.get(other.pid ?? 0)], [{ uuid: 'uuid-7', local: 'local_7', keep: false }, { uuid: '', local: '', keep: false }]);
   } finally {
     child.kill();
     other.kill();

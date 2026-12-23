@@ -64,9 +64,11 @@ node scan.mjs --once --json   # prints the state.json snapshot
 node scan.mjs --ensure        # starts the server in the background if it is not running
 node scan.mjs --status        # prints what needs you, what stopped and how many are working
 node scan.mjs --load          # prints the 10 sessions that use the most CPU, memory and disk
+node scan.mjs --install       # macOS: starts the server at login and cleans up after archived sessions
+node scan.mjs --uninstall     # undoes --install
 ```
 
-Flags: `--port <n>`, `--anonymize-rooms` (rooms become Room A, B, C, for screen recordings), `--show-titles` (shows session titles as name tags above the critters), `--max <n>` (agent cap, default 80; at most 24 agents per room and 12 rooms).
+Flags: `--port <n>`, `--anonymize-rooms` (rooms become Room A, B, C, for screen recordings), `--show-titles` (shows session titles as name tags above the critters), `--max <n>` (agent cap, default 80; at most 24 agents per room and 12 rooms), `--rest-after <seconds>` (the server stops following the sessions for the page when no page has asked for that long, default 60, and starts again with the next request; the clean-up goes on), `--clean-up` (see [Clean-up](#clean-up)).
 
 Floors are named after the GitHub repository, or the folder when there is no remote. Sessions started without a folder share one floor, `No folder`. Session titles are hidden unless you opt in.
 
@@ -93,6 +95,21 @@ The **Load** tab next to **Agents** shows what every running session uses on thi
 - **Privacy**: command lines stay in the server. Of a process's environment only the session's id is kept. The page gets the labels, or the name of the busiest program when there is no label for it. The tab shows session titles, also with **Show session titles** off, except when rooms are anonymized. In streamer mode a session of a sidebar that is not ticked shows only the sidebar's name, `Name hidden` and its numbers.
 
 `node scan.mjs --load` prints the 10 heaviest sessions in the terminal (`--load 20` for more), and `/orchestrate load` shows them in a Claude Code session.
+
+## Clean-up
+
+Archiving a session ends the session, not what it started: a dev server or a test browser that has left its process tree keeps running. `node scan.mjs --install` takes care of that on macOS. It copies the app to `~/.session-orchestrator/app` and keeps it running with a launch agent, from login on, with no page or Claude app open. `--ensure` (and so `/office` and `/orchestrate`) updates that copy when it comes from a newer version. `node scan.mjs --uninstall` stops it. Elsewhere, keep `node scan.mjs --clean-up` running yourself. Without `--clean-up` the server never stops anything.
+
+Every 30 seconds it looks for processes that an archived session started and that are still running. What it finds twice in a row is asked to quit, and forced to after 5 seconds. So a leftover is gone about a minute after you archive, or after the computer wakes up.
+
+It only stops a process when all of this is true:
+
+- It carries the id of the session that started it, and the Claude app lists that session as archived.
+- That session is not running, and the process no longer hangs below a session, a terminal or any other program.
+- Nothing below it belongs to another session.
+- It is not a tool that other work shares: `adb`, `tmux`, `watchman`, Gradle and Kotlin daemons, databases, containers, `ssh-agent` and `gpg-agent`. Apps in `/Applications` are left alone, except a headless test browser.
+
+To keep something running after you archive its session, start it with `SESSION_ORCHESTRATOR_KEEP=1` in its environment. That is also the way to share a server between sessions: it belongs to the session that started it, even when another session in the same folder uses it. What was stopped is in `~/.session-orchestrator/dashboard.log`.
 
 ## Streamer mode
 
