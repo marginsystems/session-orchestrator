@@ -223,10 +223,8 @@ let settings = loadSettings();
 
 const anonymizing = () => OPTS.anonymize || settings.anonymize;
 const showingTitles = () => OPTS.titles || settings.titles;
-const OFF_AIR_LABEL = 'OFF AIR';
 const onAirRooms = () => new Set(settings.onAir);
 
-let roomLabelsNow = new Array();
 let seatsNow = new Map();
 
 function scanFull(now = Date.now(), queueSource) {
@@ -367,14 +365,12 @@ function scanFull(now = Date.now(), queueSource) {
     return roomLabel(a.root).localeCompare(roomLabel(b.root));
   });
   const shownLabel = (r, i) => (anonymizing() ? 'Room ' + String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '') : roomLabel(r.root));
-  const realLabels = ordered.map((r, i) => ({ id: r.id, label: shownLabel(r, i) }));
-  const outRooms = ordered.map((r, i) => (streaming && !air.has(r.id) ? { id: r.id, label: OFF_AIR_LABEL, offAir: true } : { id: r.id, label: shownLabel(r, i) }));
+  const outRooms = ordered.map((r, i) => ({ id: r.id, label: shownLabel(r, i), ...(streaming && !air.has(r.id) ? { offAir: true } : {}) }));
   const foundUuids = new Set(found.map((s) => s.uuid));
   const queue = queuedAir.filter((u) => foundUuids.has(u)).map((u) => byUuid.get(u)?.id || 'a' + sha(u).slice(0, 8));
   const line = queueFile.slots.filter((u, i) => slotOnAir[i]).map((u) => { const a = u ? byUuid.get(u) : undefined; return a ? a.id : null; });
   const snap = { generatedAt: now, rooms: outRooms, agents: agents.map((a) => a.agent), events, focus, queue, queueSize: line.length, deferred: queueFile.size - line.length, line };
-  roomLabelsNow = realLabels;
-  const labels = new Map(realLabels.map((r) => [r.id, r.label]));
+  const labels = new Map(outRooms.map((r) => [r.id, r.label]));
   seatsNow = new Map(agents.map(({ agent, s }) => [s.uuid, { id: agent.id, name: agent.name, room: agent.room, label: labels.get(agent.room) ?? '' }]));
   const rank = new Map(ordered.map((r, i) => [r.id, i]));
   const asleep = agents
@@ -396,8 +392,9 @@ const readLoad = loadReader();
 
 async function currentLoad() {
   const live = liveSessions();
-  const reading = await readLoad([...live.values()]);
-  return loadView({ reading, live, desktop: desktopSessions(), seats: seatsNow, settings, titles: showingTitles(), anonymize: anonymizing() });
+  const desktop = desktopSessions();
+  const reading = await readLoad([...live.values()], new Map([...desktop.values()].map((r) => [r.cli, r.local])));
+  return loadView({ reading, live, desktop, seats: seatsNow, settings, anonymize: anonymizing() });
 }
 
 const PROBE_MS = 5000;
@@ -731,9 +728,6 @@ const server = createServer((req, res) => {
       res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(view));
     }).catch(() => res.writeHead(500, headers).end());
-  } else if (path === '/rooms.json') {
-    res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(roomLabelsNow));
   } else if (path === '/settings') {
     res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(settings));

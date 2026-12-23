@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { kindLabel, kindOf, programName } from '../lib/activity.mjs';
-import { cpuPercent, loadReader, ownerByFolder, ownersByTree, parseProcesses } from '../lib/processes.mjs';
+import { cpuPercent, loadReader, ownerByFolder, ownersByTree, parseProcesses, readStarters } from '../lib/processes.mjs';
 import { loadText, loadView } from '../lib/load.mjs';
 import { roomId } from '../lib/sessions.mjs';
 
@@ -94,11 +95,12 @@ function machine(steps, folders = {}, usage = new Array(), overrides = {}) {
     readCommands: async (pids) => { asked.commands.push(pids); const all = commandsOf(current()); return new Map(pids.map((p) => [p, all.get(p) ?? ''])); },
     readFolders: async (pids) => { asked.folders.push(pids); return new Map(pids.filter((p) => folders[p]).map((p) => [p, folders[p]])); },
     readUsage: async (pids) => { asked.usage.push(pids); return new Map(Object.entries(usage[Math.min(++count, usage.length - 1)] ?? {}).map(([p, counts]) => [Number(p), counts])); },
+    readStarters: async (pids) => new Map(pids.map((p) => [p, { uuid: '', local: '' }])),
     ...overrides,
   });
-  const next = async (sessions, wait = 4000) => {
+  const next = async (sessions, wait = 4000, hosts = new Map()) => {
     now += wait;
-    const reading = await read(sessions);
+    const reading = await read(sessions, hosts);
     await new Promise((resolve) => setImmediate(resolve));
     return reading;
   };
@@ -119,6 +121,40 @@ test('a reading adds up each tree, follows orphans and skips the dashboard itsel
   assert.equal(groups.get('shared:/work/docs')?.processes, 1);
   assert.equal([...groups.values()].reduce((n, g) => n + g.processes, 0), 6);
   assert.deepEqual(m.asked.folders, [[60, 70]]);
+});
+
+test('a process on its own counts for the session that started it, wherever it runs', async () => {
+  const sessions = [{ uuid: 'one', local: 'local_1', pid: 10, cwd: '/work/app' }, { uuid: 'two', local: 'local_2', pid: 20, cwd: '/work/docs' }];
+  const all = [row(10, 1, 0, 100, '0:01.00', 'claude'), row(20, 1, 0, 100, '0:01.00', 'claude'), row(60, 1, 0, 50, '0:01.00', '/Applications/Browser.app/browser --headless'), row(61, 60, 0, 50, '0:01.00', '/Applications/Browser.app/helper'), row(70, 1, 0, 50, '0:01.00', 'node server.mjs'), row(80, 1, 0, 50, '0:01.00', 'node old.mjs'), row(90, 1, 0, 50, '0:01.00', '/Applications/Everyday.app/browser')];
+  const starters = new Map([[60, { uuid: 'before-restart', local: 'local_1' }], [70, { uuid: 'one', local: '' }], [80, { uuid: 'three', local: 'local_3' }], [90, { uuid: 'one', local: 'local_1' }]]);
+  const m = machine([all], { 60: '/elsewhere', 70: '/work/docs', 80: '/work/docs' }, [], { readStarters: async (pids) => new Map(pids.map((p) => [p, starters.get(p) ?? { uuid: '', local: '' }])) });
+  await m.next(sessions);
+  const { groups } = await m.next(sessions);
+  assert.deepEqual(['one', 'two', 'local_3'].map((owner) => groups.get(owner)?.processes), [4, 1, 1]);
+  assert.equal(groups.size, 3);
+});
+
+test('processes of one closed session share a row, also when some carry only one of its ids', async () => {
+  const all = [row(60, 1, 0, 50, '0:01.00', 'node server.mjs'), row(70, 1, 0, 50, '0:01.00', 'node watcher.mjs')];
+  const starters = new Map([[60, { uuid: 'three', local: 'local_3' }], [70, { uuid: 'three', local: '' }]]);
+  const m = machine([all], {}, [], { readStarters: async () => starters });
+  const hosts = new Map([['three', 'local_3']]);
+  await m.next([], 4000, hosts);
+  const { groups } = await m.next([], 4000, hosts);
+  assert.deepEqual([...groups].map(([owner, found]) => [owner, found.processes]), [['local_3', 2]]);
+});
+
+test('the session that started a process is read from its environment', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', env: { NOTE: 'one\ntwo', CLAUDE_CODE_SESSION_ID: 'uuid-7', CLAUDE_CODE_HOST_SESSION_ID: 'local_7' } });
+  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', env: {} });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const found = await readStarters([child.pid ?? 0, other.pid ?? 0]);
+    assert.deepEqual([found.get(child.pid ?? 0), found.get(other.pid ?? 0)], [{ uuid: 'uuid-7', local: 'local_7' }, { uuid: '', local: '' }]);
+  } finally {
+    child.kill();
+    other.kill();
+  }
 });
 
 test('a command line is read once, and again when the process turns into another program', async () => {
@@ -143,6 +179,7 @@ test('a slow folder lookup never holds a reading up', async () => {
   const waiting = await m.next(sessions);
   assert.deepEqual([waiting.ready, waiting.groups.get('one')?.processes, release.length], [false, 1, 1]);
   release[0](new Map([[60, '/work/app']]));
+  await new Promise((resolve) => setImmediate(resolve));
   const found = await m.next(sessions);
   await m.next(sessions);
   assert.deepEqual([found.ready, found.groups.get('one')?.processes, release.length], [true, 2, 1]);
@@ -207,7 +244,6 @@ function view(patch = {}, extra = {}) {
     desktop: desktopMap([record('quiet', 'Write the guide'), record('tests', 'Fix the "login" test'), record('script', 'Import data')]),
     seats: new Map([['tests', { id: 'a1', name: 'Fern', room: roomId('/work/app'), label: 'app' }]]),
     settings: { ...settings, ...patch },
-    titles: false,
     anonymize: false,
     ...extra,
   });
@@ -225,21 +261,37 @@ test('the heaviest session comes first, with what it is doing', () => {
   assert.match(loadText(seen, 1), /^RUNNING: 4\nSHOWN: 1\nTOTAL: CPU 5\.1 of 10 cores \| memory 2\.8 GB of 20\.0 GB \| disk 3\.0 MB\/s\nROW: 1 \| "Fix the \\"login\\" test" \| "app" \| CPU 420% \| 2\.0 GB \| disk 3\.0 MB\/s \| Running tests, Dev server \| HEAVY$/);
 });
 
+test('what a closed session left behind keeps its title and says so, and an unknown session is not called closed', () => {
+  const reading = { at: 5, ready: true, disk: true, machine: { cores: 10, memory: 20 * GB }, groups: new Map([['local_gone', group(90, 1, { kinds: ['browser'] })], ['lost', group(1, 0.1)]]) };
+  const desktop = desktopMap([{ ...record('gone', 'Try the new menu'), cwd: '/work/app' }]);
+  const rows = (patch) => view(patch, { reading, desktop, seats: new Map() }).sessions.map((s) => [s.name, s.project, s.doing.join(', ')]);
+  assert.deepEqual(rows({}), [['Try the new menu', 'app', 'Left over, Driving a browser'], ['Session', '', 'Background processes']]);
+  assert.deepEqual(rows({ streamer: true }), [['app', '', 'Name hidden'], ['Session', '', 'Name hidden']]);
+});
+
 test('a session still marked heavy stays above one that is not', () => {
   const reading = { at: 5, ready: true, disk: true, machine: { cores: 10, memory: 20 * GB }, groups: new Map([['quiet', group(60, 0, { weight: 0.065 })], ['tests', group(50, 0, { weight: 0.055, heavy: true })]]) };
   assert.deepEqual(view({}, { reading }).sessions.map((s) => s.heavy), [true, false]);
 });
 
-test('streamer mode hides off-air sessions and every title', () => {
+test('streamer mode shows sessions of ticked sidebars and only the sidebar name of all others', () => {
   const seen = view({ streamer: true, onAir: [roomId('/work/app')] });
-  assert.deepEqual(seen.sessions.map((s) => [s.name, s.project, s.doing.length > 0]), [['Fern', 'app', true], ['Off air', '', false], ['Off air', '', false], ['Off air', '', false]]);
+  assert.deepEqual(seen.sessions.map((s) => [s.name, s.project, s.doing.join(', '), s.offAir]), [
+    ['Fix the "login" test', 'app', 'Running tests, Dev server', false],
+    ['docs', '', 'Name hidden', true],
+    ['docs', '', 'Name hidden', true],
+    ['docs', '', 'Name hidden', true],
+  ]);
   const text = JSON.stringify(seen) + loadText(seen, 10);
-  for (const secret of ['docs', 'Import', 'guide', 'login', 'python3']) assert.ok(!text.includes(secret), secret);
-  assert.equal(view({ streamer: true, onAir: [roomId('/work/app')] }, { titles: true }).sessions[0].name, 'Fix the "login" test');
+  for (const secret of ['Import', 'guide', 'python3', 'Shared', 'Thinking', '/work']) assert.ok(!text.includes(secret), secret);
+});
+
+test('in streamer mode a sidebar nobody ticked is hidden', () => {
+  assert.deepEqual(view({ streamer: true }).sessions.map((s) => s.name), ['app', 'docs', 'docs', 'docs']);
 });
 
 test('anonymized rooms keep titles and folders out', () => {
-  const text = JSON.stringify(view({ anonymize: true }, { anonymize: true, titles: true, seats: new Map([['tests', { id: 'a1', name: 'Fern', room: 'r1', label: 'Room A' }]]) }));
+  const text = JSON.stringify(view({ anonymize: true }, { anonymize: true, seats: new Map([['tests', { id: 'a1', name: 'Fern', room: 'r1', label: 'Room A' }]]) }));
   for (const secret of ['docs', 'Import', 'guide', 'login', '/work']) assert.ok(!text.includes(secret), secret);
   assert.ok(text.includes('Room A'));
 });

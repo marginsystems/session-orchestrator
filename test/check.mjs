@@ -875,10 +875,9 @@ const streamerJob = async () => {
   check((await post({ streamer: true, onAir: [roomId('beacon')] })).status === 200, 'streamer post rejected');
   let s = await stateOf(TPORT);
   const raw = JSON.stringify(s);
-  for (const label of ['atlas', 'citadel', 'delta']) check(!raw.includes(label), `streamer state.json leaks ${label}`);
   check(!raw.includes('/work') && !raw.includes(home) && !raw.includes('Tidy the parser'), 'streamer state.json leaks paths or titles');
   const off = s.rooms.filter((r) => r.offAir);
-  check(off.length === 3 && off.every((r) => r.label === 'OFF AIR'), `off-air rooms ${JSON.stringify(s.rooms)}`);
+  check(off.map((r) => r.label).join() === 'atlas,citadel,delta', `off-air rooms ${JSON.stringify(s.rooms)}`);
   check(s.rooms.filter((r) => !r.offAir).map((r) => r.label).join() === 'beacon', 'the on-air room lost its label');
   const air = [ids.beacon380, ids.beacon200];
   check(JSON.stringify(s.line) === JSON.stringify(air) && JSON.stringify(s.queue) === JSON.stringify(air), `streamer line/queue ${JSON.stringify(s.line)} ${JSON.stringify(s.queue)}`);
@@ -887,11 +886,10 @@ const streamerJob = async () => {
   check(readFileSync(queueFile, 'utf8') === queueBefore, 'streamer mode wrote queue.json');
   let info = nextInfo();
   check(/^QUEUE_INDEX: 3$/m.test(info) && /^DEFERRED: 3$/m.test(info) && /^PROJECT: "beacon"$/m.test(info) && /^SESSION_ID: "/m.test(info) && /^TITLE_AVAILABLE: false$/m.test(info) && /^CONTEXT_TOKENS: /m.test(info) && /^CHECKED_AT: /m.test(info), `streamer --next-info ${info}`);
-  const real = JSON.parse((await httpReq(TPORT, { path: '/rooms.json' })).text);
-  check(real.map((r) => r.label).sort().join() === 'atlas,beacon,citadel,delta', `rooms.json ${JSON.stringify(real)}`);
   await post({ titles: true, onAir: [roomId('atlas')] });
   s = await stateOf(TPORT);
-  check(s.agents.some((a) => a.title === 'Tidy the parser') && !JSON.stringify(s).includes('beacon'), 'on-air titles missing or off-air label leaked');
+  const titled = new Set(s.agents.filter((a) => a.title).map((a) => a.room));
+  check(s.agents.some((a) => a.title === 'Tidy the parser') && [...titled].join() === roomId('atlas'), `titles shown for rooms ${[...titled]}`);
   info = nextInfo();
   check(/^QUEUE_INDEX: 0$/m.test(info) && /^DEFERRED: 0$/m.test(info) && /^TITLE: "Tidy the parser"$/m.test(info), `streamer --next-info atlas ${info}`);
   await post({ titles: false, onAir: [roomId('delta')] });
@@ -987,8 +985,8 @@ const loadJob = async () => {
   await httpReq(port, { method: 'POST', path: '/settings', headers, body: JSON.stringify({ streamer: true, onAir: [room] }) });
   view = await ask();
   const hidden = view.sessions.find((s) => s.id === heavy.id);
-  check(hidden.name === 'Off air' && hidden.project === '' && hidden.doing.length === 0, `off-air load row ${JSON.stringify(hidden)}`);
-  check(!/Tidy|atlas|spare/.test(JSON.stringify(view)), 'streamer mode leaks a title in load.json');
+  check(hidden.name === 'atlas' && hidden.project === '' && hidden.doing.join() === 'Name hidden', `off-air load row ${JSON.stringify(hidden)}`);
+  check(!/Tidy|Running/.test(JSON.stringify(view)), 'streamer mode leaks a title or a task in load.json');
   check(errors.length === 0, 'load console errors ' + errors.join('|'));
   await ctx.close();
   for (const child of parents) child.kill();
@@ -1038,7 +1036,7 @@ async function tabsRun(vw, vh, dpr, tag) {
   await ev(page, () => { window.__office.view('load'); });
   await adv(page, 1.5);
   const air = (await ev(page, () => window.__office.usage())).rows;
-  check(air.length === 10 && air.every((r) => r.name === 'Off air' && !/dashboard|gateway|infra|docs/.test(r.what)), `${tag} streamer mode rows ${air.map((r) => r.name + ' ' + r.what)}`);
+  check(air.length === 10 && air.every((r) => /^(dashboard|gateway|infra|docs)$/.test(r.name) && /^(Heavy · )?Name hidden$/.test(r.what)), `${tag} streamer mode rows ${air.map((r) => r.name + ' ' + r.what)}`);
   check(errors.length === 0, `${tag} tabs console errors ${errors.join('|')}`);
   await ctx.close();
 }
@@ -1291,7 +1289,7 @@ async function runDemo(vw, vh, dpr, tag) {
   await ctx.close();
 }
 
-const floorSpread = (page, id) => page.evaluate((fid) => {
+const floorSpread = (page, id, sign = false) => page.evaluate(([fid, onSign]) => {
   const f = window.__office.floors().find((x) => x.id === fid);
   const w = window.__office.world();
   const c = document.getElementById('cv');
@@ -1300,14 +1298,14 @@ const floorSpread = (page, id) => page.evaluate((fid) => {
   const g = copy.getContext('2d', { willReadFrequently: true });
   g.drawImage(c, 0, 0);
   let spread = 0;
-  for (let x = 60; x < w.w - 60; x += 3) {
-    for (const y of [f.y + 6, f.y + Math.round((f.foot - f.top) / 2), f.foot - 3]) {
+  for (let x = onSign ? 9 : 66; x < (onSign ? 60 : w.w - 60); x += 3) {
+    for (const y of onSign ? [f.y + 6] : [f.y + 6, f.y + Math.round((f.foot - f.top) / 2), f.foot - 3]) {
       const d = g.getImageData(x, y, 1, 1).data;
       spread = Math.max(spread, Math.max(d[0], d[1], d[2]) - Math.min(d[0], d[1], d[2]));
     }
   }
   return spread;
-}, id);
+}, [id, sign]);
 
 async function streamerUi(page, tag) {
   const names = ['dashboard', 'gateway', 'infra', 'docs'];
@@ -1315,7 +1313,8 @@ async function streamerUi(page, tag) {
   await page.locator('[data-id="tg:streamer"]').click();
   await nap(page, 400);
   check((await page.locator('[data-id="tg:streamer"]').getAttribute('aria-checked')) === 'true', `${tag} streamer toggle not on`);
-  check((await labels()).every((l) => l === 'OFF AIR'), `${tag} streamer on did not put every floor off air: ${await labels()}`);
+  check((await labels()).slice().sort().join() === names.slice().sort().join() && await ev(page, () => window.__office.rooms().every((r) => r.offAir)), `${tag} streamer on did not put every floor off air with its name: ${await labels()}`);
+  check(await ev(page, () => window.__office.agents().every((a) => !a.title)), `${tag} a hidden floor shows a session title`);
   const ticks = page.locator('[data-kind="tick"]');
   const tickCount = await ticks.count();
   check(tickCount === (await uiState(page)).geo.rows && tickCount >= 3, `${tag} floor rows missing ticks (${tickCount})`);
@@ -1328,13 +1327,16 @@ async function streamerUi(page, tag) {
   await nap(page, 400);
   const afterTick = await ev(page, () => window.__office.rooms());
   check(afterTick.map((r) => r.id).join() === before.join(), `${tag} a tick click moved a floor`);
-  check(afterTick.filter((r) => !r.offAir).map((r) => r.id).join() === firstId && afterTick[0].label !== 'OFF AIR' && afterTick.slice(1).every((r) => r.label === 'OFF AIR'), `${tag} ticking one floor did not put only it on air: ${JSON.stringify(afterTick)}`);
+  check(afterTick.filter((r) => !r.offAir).map((r) => r.id).join() === firstId && afterTick.every((r) => names.includes(r.label)), `${tag} ticking one floor did not put only it on air: ${JSON.stringify(afterTick)}`);
   check((await ticks.first().getAttribute('aria-checked')) === 'true' && /, on stream$/.test((await ticks.first().getAttribute('aria-label')) || ''), `${tag} tick not checked after click`);
   check((await ev(page, () => window.__office.settings().onAir)).join() === firstId, `${tag} onAir not stored`);
   const fl = await ev(page, () => window.__office.floors().map((f) => f.id));
   const onSpread = await floorSpread(page, firstId);
-  const offSpread = await floorSpread(page, fl.find((id) => id[0] !== '_' && id !== firstId) || '');
+  const hiddenId = fl.find((id) => id[0] !== '_' && id !== firstId) || '';
+  const offSpread = await floorSpread(page, hiddenId);
   check(onSpread > 40 && offSpread < 14, `${tag} off-air floors not greyed (on ${onSpread}, off ${offSpread})`);
+  const signs = [await floorSpread(page, firstId, true), await floorSpread(page, hiddenId, true)];
+  check(signs[0] === signs[1] && signs[1] > 20, `${tag} the sign of an off-air floor is greyed (${signs})`);
   await page.screenshot({ path: join(SHOTS, `${tag}-streamer-on.png`) });
   await page.locator('[data-kind="row"]').nth(1).focus();
   await page.keyboard.press('Space');
@@ -1348,7 +1350,7 @@ async function streamerUi(page, tag) {
   await page.locator('[data-id="tg:streamer"]').click();
   await nap(page, 400);
   const restored = await labels();
-  check(restored.every((l) => l !== 'OFF AIR') && restored.slice().sort().join() === names.slice().sort().join(), `${tag} streamer off did not restore labels: ${restored}`);
+  check(restored.slice().sort().join() === names.slice().sort().join(), `${tag} streamer off changed the labels: ${restored}`);
   check((await page.locator('[data-kind="tick"]').count()) === 0, `${tag} ticks still shown with streamer off`);
   check((await ev(page, () => window.__office.rooms().every((r) => !r.offAir))), `${tag} offAir flags remain after streamer off`);
   check((await ev(page, () => window.__office.settings().onAir)).join() === firstId, `${tag} onAir lost when streamer turned off`);

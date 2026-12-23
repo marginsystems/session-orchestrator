@@ -7,10 +7,9 @@ const localView = function (raw) {
   const rank = (room) => { let i = order.indexOf(room.id); if (i < 0) i = order.findIndex((x) => x.toLowerCase() === room.label.toLowerCase()); return i < 0 ? 1e9 : i; };
   const rooms = raw.rooms.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => ({ id: x.r.id, label: x.r.label, offAir: false }));
   if (S.set.anonymize) rooms.forEach((r, i) => { r.label = 'Room ' + String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : ''); });
-  S.real = new Map(rooms.map((r) => [r.id, r.label]));
   const air = new Set(S.set.onAir);
   const offAir = new Set(S.set.streamer ? rooms.filter((r) => !air.has(r.id)).map((r) => r.id) : []);
-  for (const r of rooms) if (offAir.has(r.id)) { r.label = 'OFF AIR'; r.offAir = true; }
+  for (const r of rooms) r.offAir = offAir.has(r.id);
   const rIdx = new Map(rooms.map((r, i) => [r.id, i]));
   const agents = raw.agents.map((a) => {
     const o = { ...a };
@@ -131,16 +130,6 @@ const handleEvents = function (s) {
   firstLoad = false;
 };
 
-const fetchRealLabels = async function () {
-  if (!SERVER || !S.set.streamer) { if (SERVER) S.real = new Map(); return; }
-  try {
-    const r = await fetch('rooms.json', { cache: 'no-store' });
-    const list = await r.json();
-    S.real = new Map(list.map((x) => [x.id, x.label]));
-    UI.dirty = true;
-  } catch {}
-};
-
 const hudMessage = function (m) { S.msg = m; statEl.textContent = m; if (S.ready) drawStatic(); };
 
 const poll = async function () {
@@ -151,7 +140,6 @@ const poll = async function () {
     const s = await r.json();
     if (S.posting || gen !== setGen) return;
     applyState(s); handleEvents(s);
-    if (UI.settings) fetchRealLabels();
   } catch {
     hudMessage('offline - run node scan.mjs');
   }
@@ -184,7 +172,6 @@ const saveSet = function (patch) {
     .then(() => fetch('settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body }))
     .then(async (r) => { if (r.ok) S.set = cleanSet(await r.json()); })
     .catch(() => {})
-    .then(() => fetchRealLabels())
     .then(() => { S.posting--; if (!S.posting) poll(); });
   return postChain;
 };

@@ -48,7 +48,6 @@ const wrapText = function (t, cols) {
   return lines;
 };
 
-const roomList = () => S.rooms.map((r) => ({ id: r.id, label: S.real.get(r.id) ?? r.label }));
 const isOnAir = (id) => S.set.onAir.includes(id);
 const listIds = () => S.rooms.map((r) => r.id);
 
@@ -68,7 +67,7 @@ const uiLayout = function () {
     if (T.step === 2) UI.strip = { x: (W - Math.min(W - 8, 190)) >> 1, y: by - 4 - 66, w: Math.min(W - 8, 190), h: 66 };
   }
   if (UI.settings) {
-    const rooms = roomList(), n = rooms.length;
+    const rooms = S.rooms, n = rooms.length;
     const pw = Math.min(W - 8, 252), fixed = 15 + 22 + 5 + 9 + 4 + (S.set.streamer ? 5 : 4) * 13 + 4 + 15 + 7;
     const room = floorY - 8 - fixed;
     const maxRows = clamp(Math.floor(room / RH), 3, Math.max(3, n));
@@ -266,7 +265,6 @@ const act = function (it) {
 };
 
 const openSettings = function () {
-  fetchRealLabels();
   UI.settings = true; UI.scroll = 0; UI.dirty = true;
   refocus(S.rooms.length ? 'row:' + S.rooms[0].id : 'close');
   gearEl.setAttribute('aria-expanded', 'true');
@@ -328,7 +326,7 @@ const drawPanel = function () {
   uT('FLOOR PRIORITY', g.ix, g.y + 18, '#ffcd75');
   uT('TOP FLOOR IS SERVED FIRST', g.ix, g.y + 27, '#94b0c2');
   const D = UI.drag, order = D ? D.order : listIds();
-  const label = new Map(roomList().map((r) => [r.id, r.label]));
+  const label = new Map(S.rooms.map((r) => [r.id, r.label]));
   if (!order.length) { uT('NO PROJECTS YET', g.ix + 4, g.listY + 3, '#566c86'); }
   const drawRow = (id, ry, floating) => {
     const i = order.indexOf(id), it = UI.items.find((x) => x.id === 'row:' + id);
