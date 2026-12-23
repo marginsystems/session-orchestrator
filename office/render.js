@@ -332,10 +332,13 @@ const drawOffAir = function () {
   ctx.save();
   for (const r of off) {
     const y = topNow(r.id), h = heightOf(r.id);
+    ctx.beginPath();
+    ctx.rect(BM, y, S.LW - 2 * BM, h);
+    ctx.rect(BM + 1, y + 4, LABW - 2, labelLines(r.id).h);
     ctx.globalCompositeOperation = 'saturation';
-    ctx.fillStyle = '#808080'; ctx.fillRect(BM, y, S.LW - 2 * BM, h);
+    ctx.fillStyle = '#808080'; ctx.fill('evenodd');
     ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 0.5; ctx.fillStyle = '#1a1c2c'; ctx.fillRect(BM, y, S.LW - 2 * BM, h);
+    ctx.globalAlpha = 0.5; ctx.fillStyle = '#1a1c2c'; ctx.fill('evenodd');
     ctx.globalAlpha = 1;
   }
   ctx.restore();
