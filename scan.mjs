@@ -10,6 +10,8 @@ import { DATA_DIR, PROJECTS, readRange, readTail, desktopSessions, openRecords, 
 import { SETTINGS_MAX_BYTES, loadSettings, priorityRank, saveSettings, validateSettings } from './lib/settings.mjs';
 import { liveSessions } from './lib/live.mjs';
 import { roster } from './lib/roster.mjs';
+import { loadReader } from './lib/processes.mjs';
+import { loadText, loadView } from './lib/load.mjs';
 import { contextWindow } from './lib/context.mjs';
 import { readSeen, markSeen, pickNext, isDropped } from './lib/seen.mjs';
 
@@ -218,6 +220,7 @@ const OFF_AIR_LABEL = 'OFF AIR';
 const onAirRooms = () => new Set(settings.onAir);
 
 let roomLabelsNow = new Array();
+let seatsNow = new Map();
 
 function scanFull(now = Date.now(), queueSource) {
   const desktop = desktopSessions();
@@ -364,6 +367,8 @@ function scanFull(now = Date.now(), queueSource) {
   const line = queueFile.slots.filter((u, i) => slotOnAir[i]).map((u) => { const a = u ? byUuid.get(u) : undefined; return a ? a.id : null; });
   const snap = { generatedAt: now, rooms: outRooms, agents: agents.map((a) => a.agent), events, focus, queue, queueSize: line.length, deferred: queueFile.size - line.length, line };
   roomLabelsNow = realLabels;
+  const labels = new Map(realLabels.map((r) => [r.id, r.label]));
+  seatsNow = new Map(agents.map(({ agent, s }) => [s.uuid, { id: agent.id, name: agent.name, room: agent.room, label: labels.get(agent.room) ?? '' }]));
   const rank = new Map(ordered.map((r, i) => [r.id, i]));
   const asleep = agents
     .filter(({ s, state, agent }) => state === 'idle' && !agent.approval && now - s.mtime > SLEEPY_MS && s.uuid !== queueFile.orchestrator && (!streaming || air.has(s.room.id)))
@@ -380,8 +385,19 @@ function counts(snap) {
   return `rooms=${snap.rooms.length} agents=${snap.agents.length} working=${c.working} waiting=${c.waiting} idle=${c.idle} events=${snap.events.length}`;
 }
 
+const readLoad = loadReader();
+
+async function currentLoad() {
+  const live = liveSessions();
+  const reading = await readLoad([...live.values()]);
+  return loadView({ reading, live, desktop: desktopSessions(), seats: seatsNow, settings, titles: showingTitles(), anonymize: anonymizing() });
+}
+
 const PROBE_MS = 5000;
 const START_MS = 60 * 1000;
+const LOAD_WAIT_MS = 30 * 1000;
+const LOAD_PAUSE_MS = 3200;
+const LOAD_READINGS = 5;
 
 const URL_BASE = `http://127.0.0.1:${OPTS.port}`;
 
@@ -395,6 +411,33 @@ function probe() {
     req.on('timeout', () => { req.destroy(); resolve(false); });
     req.end();
   });
+}
+
+function serverLoad() {
+  return new Promise((resolve) => {
+    const req = request({ host: '127.0.0.1', port: OPTS.port, path: '/load.json', timeout: LOAD_WAIT_MS }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => {
+        try { resolve(res.statusCode === 200 ? JSON.parse(body) : null); } catch { resolve(null); }
+      });
+    });
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => req.destroy());
+    req.end();
+  });
+}
+
+async function measuredLoad() {
+  let view = await serverLoad();
+  const ask = view ? serverLoad : currentLoad;
+  if (!view) scan();
+  for (let i = 0; i < LOAD_READINGS && !view?.ready; i++) {
+    if (view) await new Promise((r) => setTimeout(r, LOAD_PAUSE_MS));
+    view = (await ask()) ?? view;
+  }
+  return view;
 }
 
 function contextUsage(path, size) {
@@ -512,6 +555,11 @@ if (flag('--drop')) {
   process.exit(item ? 0 : 1);
 }
 
+if (flag('--load')) {
+  console.log(loadText(await measuredLoad(), Math.max(1, Math.floor(Number(opt('--load', '10'))) || 10)));
+  process.exit(0);
+}
+
 if (flag('--next-info')) {
   console.log(nextInfo());
   process.exit(0);
@@ -538,11 +586,17 @@ if (OPTS.once) {
 }
 
 let snapshot = scan();
-setInterval(() => {
+const SCAN_PAUSE_MS = 2000;
+const SCAN_REST = 3;
+
+function rescan() {
+  const started = performance.now();
   try {
     snapshot = scan();
   } catch {}
-}, 2000).unref?.();
+  setTimeout(rescan, Math.max(SCAN_PAUSE_MS, (performance.now() - started) * SCAN_REST)).unref();
+}
+setTimeout(rescan, SCAN_PAUSE_MS).unref();
 
 const sameOrigin = (req) => {
   const origin = req.headers.origin;
@@ -625,6 +679,11 @@ const server = createServer((req, res) => {
   } else if (path === '/state.json') {
     res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(snapshot));
+  } else if (path === '/load.json') {
+    currentLoad().then((view) => {
+      res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(view));
+    }).catch(() => res.writeHead(500, headers).end());
   } else if (path === '/rooms.json') {
     res.writeHead(200, { ...headers, 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(roomLabelsNow));

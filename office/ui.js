@@ -19,7 +19,7 @@ const CONF = ['#ef7d57', '#ffcd75', '#a7f070', '#73eff7', '#b86fd1', '#f4f4f4', 
 
 const uiMeasure = function () {
   const dpr = window.devicePixelRatio || 1;
-  const devW = Math.max(1, stageEl.clientWidth * dpr), devH = Math.max(1, stageEl.clientHeight * dpr);
+  const devW = Math.max(1, document.documentElement.clientWidth * dpr), devH = Math.max(1, document.documentElement.clientHeight * dpr);
   const u = Math.max(S.s, Math.ceil(2 * dpr - 1e-6));
   U.u = u; U.W = Math.max(120, Math.floor(devW / u)); U.H = Math.max(120, Math.floor(devH / u));
   const resized = uc.width !== U.W || uc.height !== U.H;
@@ -117,7 +117,7 @@ const uiLayout = function () {
   UI.items = items;
 };
 
-const uiActive = function () { return !!(UI.settings || UI.tour || S.particles.length); };
+const uiActive = function () { return VIEW.now === 'agents' && !!(UI.settings || UI.tour || S.particles.length); };
 
 const syncHit = function () {
   const prev = document.activeElement instanceof HTMLElement && hitEl.contains(document.activeElement) ? document.activeElement.dataset.id : null;

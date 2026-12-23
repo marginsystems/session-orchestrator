@@ -175,6 +175,7 @@ let postChain = Promise.resolve();
 let setGen = 0;
 const saveSet = function (patch) {
   setGen++;
+  clearLoad();
   S.set = cleanSet({ ...S.set, ...patch });
   if (!SERVER) { lsWrite(S.set); return Promise.resolve(); }
   S.posting++;

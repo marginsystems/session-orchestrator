@@ -18,6 +18,7 @@ const advance = function (seconds) {
   for (let i = 0; i < n; i++) step(dt);
   draw(S.t);
   renderUi(S.t);
+  for (let left = seconds; left > 1e-6; left -= 1 / 30) stepMotion(Math.min(left, 1 / 30));
 };
 
 const held = window['__officeHold'] === true;
@@ -30,12 +31,13 @@ const frame = function (now) {
   last = now;
   S.frames++;
   step(dt);
+  if (VIEW.mix.v >= 1) return;
   draw(S.t);
   renderUi(S.t);
 };
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { cancelAnimationFrame(raf); raf = 0; }
-  else if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); if (!DEMO) poll(); }
+  else if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); if (!DEMO) poll(); pollLoad(); }
 });
 let rz = 0;
 window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(layout, 100); });
@@ -46,9 +48,9 @@ spawn(queueProc());
 spawn(bossProc());
 spawn(behaviorProc());
 measure();
-if (DEMO) { S.set = cleanSet(lsRead()); S.setReady = true; startDemo(); }
-else if (location.protocol.startsWith('http')) loadSettings().then(() => { poll(); setInterval(poll, 2500); });
-else { S.set = cleanSet(lsRead()); S.setReady = true; S.tourChecked = true; applyState({ rooms: [], agents: [], events: [] }); hudMessage('run scan.mjs or ?demo=1'); }
+if (DEMO) { S.set = cleanSet(lsRead()); S.setReady = true; startDemo(); restoreView(); }
+else if (location.protocol.startsWith('http')) loadSettings().then(() => { poll(); setInterval(poll, 2500); restoreView(); });
+else { S.set = cleanSet(lsRead()); S.setReady = true; S.tourChecked = true; applyState({ rooms: [], agents: [], events: [] }); hudMessage('run scan.mjs or ?demo=1'); restoreView(); }
 if (!S.ready) layout();
 raf = requestAnimationFrame(frame);
 
@@ -88,6 +90,8 @@ window['__office'] = {
   ui: () => ({ settings: UI.settings, tour: UI.tour ? { step: UI.tour.step, shown: UI.tour.shown, len: UI.tour.text.length, text: UI.tour.text, did: UI.tour.did } : null, U: { ...U }, dialog: UI.dialog, strip: UI.strip, geo: UI.geo ? { x: UI.geo.x, y: UI.geo.y, w: UI.geo.w, h: UI.geo.h, rows: UI.geo.rows, n: UI.geo.n } : null, dpr: window.devicePixelRatio || 1, canvas: (() => { const r = uc.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })() }),
   sky: () => S.sky,
   behavior: () => behaviorSnapshot(),
+  view: (name) => { if (name) showView(name); return { now: VIEW.now, mix: VIEW.mix.v }; },
+  usage: (raw) => { if (raw) setLoad(raw); return loadSnapshot(); },
   advance,
   poll: () => poll(),
 };

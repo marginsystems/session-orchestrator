@@ -116,3 +116,24 @@ const startDemo = function () {
     }
   })());
 };
+
+const DEMO_WORK = [['Running tests'], ['Building'], ['Dev server'], ['Running tests', 'Dev server'], ['Checking code'], ['Driving a browser', 'Dev server'], ['Processing video']];
+let demoTurn = 0;
+const demoLoad = function () {
+  const turn = demoTurn++;
+  const machine = { cores: 10, memory: 32 * GIB };
+  const rooms = new Map(S.rooms.map((r) => [r.id, r]));
+  const showTitles = !S.set.anonymize && (S.set.titles || !S.set.streamer);
+  const sessions = (S.last ? S.last.agents : []).map((a) => {
+    const h = hash(a.id), room = rooms.get(a.room), offAir = !!(room && room.offAir), busy = a.state === 'working';
+    const wobble = 1 + 0.35 * Math.sin(turn * 0.9 + h % 7);
+    const cpu = busy ? (20 + h % 240) * wobble : 0.4 + (h % 20) / 10;
+    const memory = (busy ? 400 + h % 2600 : 120 + h % 260) * MIB * (1 + 0.05 * Math.sin(turn * 0.5 + h % 5));
+    const disk = busy ? (h % 90) / 10 * wobble * MIB : 0;
+    const weight = cpu / (machine.cores * 100) + memory / machine.memory + disk / DISK_SCALE;
+    const doing = busy ? DEMO_WORK[h % DEMO_WORK.length] : [a.approval ? 'Waiting for approval' : 'Idle'];
+    return { id: a.id, name: offAir ? 'Off air' : (showTitles && a.title) || a.name, project: offAir || !room ? '' : room.label, cpu, memory, disk, doing: offAir ? [] : doing, heavy: weight >= 0.12, weight };
+  }).sort((a, b) => b.weight - a.weight);
+  const sum = (key) => sessions.reduce((n, s) => n + s[key], 0);
+  return { machine, total: { cpu: sum('cpu'), memory: sum('memory'), disk: sum('disk') }, sessions };
+};

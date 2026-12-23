@@ -62,6 +62,7 @@ node scan.mjs                 # serves http://127.0.0.1:7777
 node scan.mjs --once          # prints counts only
 node scan.mjs --once --json   # prints the state.json snapshot
 node scan.mjs --ensure        # starts the server in the background if it is not running
+node scan.mjs --load          # prints the 10 sessions that use the most CPU, memory and disk
 ```
 
 Flags: `--port <n>`, `--anonymize-rooms` (rooms become Room A, B, C, for screen recordings), `--show-titles` (shows session titles as name tags above the critters), `--max <n>` (agent cap, default 80; at most 24 agents per room and 12 rooms).
@@ -81,6 +82,16 @@ Click the gear in the header. The panel is a small retro window over the office.
 - **Reset onboarding**: replays the tour.
 
 Settings are saved to `~/.session-orchestrator/settings.json` through the loopback server (`GET /settings`, `POST /settings`). `POST` takes a JSON object with only the known keys (`order`, `anonymize`, `titles`, `speed`, `sound`, `onboardedAt`, `streamer`, `onAir`), is limited to 4 KB, requires `Content-Type: application/json`, and is accepted only from the same origin. Without a server (demo, or a copy of the page opened from disk) settings fall back to `localStorage`.
+
+## Load
+
+The **Load** tab next to **Agents** shows what every running session uses on this computer, heaviest first: CPU (100% is one core), memory and disk reads and writes, added up over all of the session's processes. Under the title it says what the session is running: tests, a build, a dev server, a browser and so on. `On a remote machine` means the work already runs elsewhere through `mergestorm run`. Sessions that use about 7% of the computer or more are marked as heavy. `http://127.0.0.1:7777/#load` opens the tab directly.
+
+- **Which process belongs to which session**: everything below the session's own process. A process that has left the tree, such as a dev server whose shell has exited, stays with the session it came from; one that was already on its own when the office started goes to the session whose folder it runs in. When several sessions share that folder it gets a row of its own, `Shared by N sessions`.
+- **Cost**: a reading every 4 seconds, only while the tab is open. It uses `ps`, `lsof` and, for the disk numbers on macOS, `osascript`; all three come with the system. Elsewhere the disk column stays empty.
+- **Privacy**: command lines stay in the server. The page gets the labels, or the name of the busiest program when there is no label for it. The tab shows session titles, also with **Show session titles** off, except when rooms are anonymized. In streamer mode it follows that setting, and off-air projects read `Off air` with only their numbers.
+
+`node scan.mjs --load` prints the 10 heaviest sessions in the terminal (`--load 20` for more), and `/orchestrate load` shows them in a Claude Code session.
 
 ## Streamer mode
 
@@ -202,7 +213,7 @@ Every item stands in the waiting room in that order, front first, so a long queu
 
 - No network calls from the office. The server binds to 127.0.0.1 only, rejects other Host headers, and the page loads no external resource. Zero npm dependencies; Node built-ins only.
 - Everything under `~/.claude` and the Claude desktop session metadata is only read, never written. This tool writes only in `~/.session-orchestrator`: `settings.json`, and `seen.json` for what `/next` has shown you.
-- Transcript content, file paths, branch names and message text are never emitted. Agents get names derived from a hash of the session id, and ids in `state.json` are hashes too. Session titles appear only if you turn them on. Speech bubbles come from a fixed generic set.
+- Transcript content, file paths, branch names and message text are never emitted. Agents get names derived from a hash of the session id, and ids in `state.json` are hashes too. In the office, session titles appear only if you turn them on; the [Load](#load) tab names each session by its title unless you anonymize rooms or use streamer mode. Command lines of processes are read to tell a test run from a build and never leave the server. Speech bubbles come from a fixed generic set.
 - The Slack bridge is off until you create its token file. Once on, it sends to your channel what you ask for: session titles, project names and the last message of a session. Messages to sessions and `?` questions go through your own `claude` command. It logs connection problems, never message text. A message that is waiting its turn is kept in `~/.session-orchestrator/slack-state.json`, readable only by you, until the bridge starts on it. Sessions on off-air floors stay out of Slack while streamer mode is on.
 - The demo uses generic names only.
 

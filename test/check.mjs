@@ -945,6 +945,104 @@ const crowdJob = async () => {
 
 };
 
+const SPIN = 'const end = Date.now() + 60000; const turn = () => { const t = Date.now(); while (Date.now() - t < 80); if (Date.now() < end) setTimeout(turn, 20); }; turn();';
+const HOLD = 'const { spawn } = require("node:child_process"); const c = spawn(process.execPath, [process.argv[1]], { stdio: "ignore" }); process.on("SIGTERM", () => { c.kill(); process.exit(0); }); setInterval(() => {}, 1000);';
+
+const loadJob = async () => {
+  const home = mkdtempSync(join(tmpdir(), 'so-load-'));
+  const fx = makeFixture(home);
+  const heavy = fx[0], light = fx.find((f) => f.project === 'beacon');
+  mkdirSync(join(home, 'tests'), { recursive: true });
+  mkdirSync(join(home, '.claude', 'sessions'), { recursive: true });
+  writeFileSync(join(home, 'tests', 'spin.cjs'), SPIN);
+  writeFileSync(join(home, 'rest.cjs'), 'setInterval(() => {}, 1000);');
+  const parents = [[heavy, join(home, 'tests', 'spin.cjs'), 'local_fixture1'], [light, join(home, 'rest.cjs'), '']].map(([f, script, local]) => {
+    const child = spawn(process.execPath, ['-e', HOLD, script], { stdio: 'ignore' });
+    spawned.push(child);
+    writeFileSync(join(home, '.claude', 'sessions', child.pid + '.json'), JSON.stringify({ pid: child.pid, sessionId: f.uuid, hostSessionId: local, cwd: '/work/' + f.project, status: 'busy', statusUpdatedAt: Date.now(), entrypoint: 'cli', name: 'spare name' }));
+    return child;
+  });
+  const port = await freePort();
+  await startServer(home, port);
+  await serverReady(port);
+  const ask = async () => JSON.parse((await httpReq(port, { path: '/load.json' })).text);
+  let view = await ask();
+  for (let i = 0; i < 8 && !view.ready; i++) { await sleep(3200); view = await ask(); }
+  const [top, second] = view.sessions;
+  check(view.sessions.length === 2 && top.id === heavy.id && second.id === light.id, `load lists ${view.sessions.map((s) => s.name)}`);
+  check(top.name === 'Tidy the parser' && top.project === 'atlas' && top.doing.join() === 'Running tests', `load top row ${JSON.stringify(top)}`);
+  check(top.processes === 2 && top.cpu > 20 && top.cpu > second.cpu + 15 && top.memory > 20e6, `load numbers ${top.processes} ${top.cpu}% ${top.memory}`);
+  check(second.doing.join() === 'Thinking', `load quiet row says ${second.doing}`);
+  check(!JSON.stringify(view).includes('spin') && !JSON.stringify(view).includes(home), 'load.json leaks a command line');
+  const printed = execFileSync(process.execPath, [join(ROOT, 'scan.mjs'), '--load', '1', '--port', String(port)], { env: { ...process.env, HOME: home } }).toString();
+  check(/^RUNNING: 2\nSHOWN: 1\nTOTAL: CPU /.test(printed) && printed.includes('ROW: 1 | "Tidy the parser" | "atlas" |'), `--load printed ${printed}`);
+  const { ctx, page, errors } = await open(1280, 720, 1, `http://127.0.0.1:${port}/?onboarding=0#load`, 300);
+  const shown = await settle(page, () => window.__office.usage().rows.length === 2);
+  check(shown, 'the load tab stayed empty');
+  await nap(page, 1200);
+  const rows = (await ev(page, () => window.__office.usage())).rows;
+  check(rows[0].name === 'Tidy the parser' && rows[0].what.includes('Running tests'), `load tab rows ${JSON.stringify(rows)}`);
+  const room = (await stateOf(port)).agents.find((a) => a.id === light.id).room;
+  const headers = { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}` };
+  await httpReq(port, { method: 'POST', path: '/settings', headers, body: JSON.stringify({ streamer: true, onAir: [room] }) });
+  view = await ask();
+  const hidden = view.sessions.find((s) => s.id === heavy.id);
+  check(hidden.name === 'Off air' && hidden.project === '' && hidden.doing.length === 0, `off-air load row ${JSON.stringify(hidden)}`);
+  check(!/Tidy|atlas|spare/.test(JSON.stringify(view)), 'streamer mode leaks a title in load.json');
+  check(errors.length === 0, 'load console errors ' + errors.join('|'));
+  await ctx.close();
+  for (const child of parents) child.kill();
+  rmSync(home, { recursive: true, force: true });
+  say('load ok');
+};
+
+async function tabsRun(vw, vh, dpr, tag) {
+  const { ctx, page, errors } = await open(vw, vh, dpr, demoUrl('seed=3&sim=0&autofocus=0&chaos=0'));
+  const look = () => ev(page, () => { const of = (id) => { const el = document.getElementById(id), c = getComputedStyle(el); return { shown: c.visibility === 'visible' ? Number(c.opacity) : 0, inert: el.inert }; }; return { stage: of('stage'), load: of('load'), mark: document.getElementById('mark').getBoundingClientRect().x, view: window.__office.view() }; });
+  const before = await look();
+  check(before.stage.shown === 1 && before.load.shown === 0 && before.load.inert, `${tag} does not start on the agents`);
+  await page.click('#tab-load');
+  const path = [];
+  for (let i = 0; i < 40; i++) { await adv(page, 1 / 30); path.push(await look()); }
+  const middle = path.filter((p) => p.load.shown > 0.05 && p.load.shown < 0.95).length;
+  check(middle >= 4, `${tag} tab switch has only ${middle} frames in between`);
+  check(path.filter((p) => p.mark > before.mark + 4 && p.mark < before.mark + 84).length >= 4, `${tag} tab marker jumps`);
+  const after = path[path.length - 1];
+  check(after.stage.shown === 0 && after.stage.inert && after.load.shown === 1 && !after.load.inert, `${tag} load tab did not finish: ${JSON.stringify(after)}`);
+  const size = await ev(page, () => { const el = document.getElementById('load'), rows = [...document.querySelectorAll('.row')].map((r) => r.getBoundingClientRect()); return { rows: rows.length, gaps: rows.map((r) => r.y).sort((a, b) => a - b).map((y, i, all) => (i ? y - all[i - 1] : 40)), width: rows[0].width, vw: innerWidth, side: el.scrollWidth - el.clientWidth, scrollers: [...el.querySelectorAll('*')].filter((x) => /auto|scroll/.test(getComputedStyle(x).overflowY)).length, cut: [...document.querySelectorAll('.line > span:not(.slot), .meter span')].filter((s) => s.scrollWidth > s.clientWidth + 1).length }; });
+  check(size.rows === 10 && size.gaps.every((g) => Math.abs(g - 40) < 0.6), `${tag} rows ${size.rows} gaps ${size.gaps}`);
+  check(size.side === 0 && size.scrollers === 0 && size.width <= Math.min(size.vw, 960) && size.cut === 0, `${tag} load layout ${JSON.stringify(size)}`);
+  await page.screenshot({ path: join(SHOTS, `load-${tag}.png`) });
+  const fake = (order) => ({ machine: { cores: 10, memory: 32 * 1024 ** 3 }, total: { cpu: 300, memory: 4e9, disk: null }, sessions: order.map((id, i) => ({ id, name: 'Session ' + id, project: 'app', cpu: 200 - i * 90, memory: (3 - i) * 5e8, disk: null, doing: [i ? 'Idle' : 'Building'], heavy: i === 0, weight: 0.3 - i * 0.1 })) });
+  await ev(page, (v) => { window.__office.usage(v); }, fake(['a', 'b', 'c']));
+  await adv(page, 2);
+  await ev(page, (v) => { window.__office.usage(v); }, fake(['c', 'a', 'd']));
+  const seen = [];
+  for (let i = 0; i < 45; i++) { await adv(page, 1 / 30); seen.push((await ev(page, () => window.__office.usage())).rows); }
+  const of = (rows, id) => rows.find((r) => r.id === id);
+  const largest = (key, id) => Math.max(...seen.slice(1).map((rows, i) => (of(rows, id) && of(seen[i], id) ? Math.abs(of(rows, id)[key] - of(seen[i], id)[key]) : 0)));
+  check(largest('y', 'c') < 40 && largest('heat', 'c') < 0.5 && largest('shown', 'd') < 0.5, `${tag} a row jumps: ${largest('y', 'c')} ${largest('heat', 'c')} ${largest('shown', 'd')}`);
+  check(new Set(seen.map((rows) => of(rows, 'c').cells[0])).size > 5, `${tag} CPU numbers swap in one frame`);
+  const last = seen[seen.length - 1];
+  check(last.map((r) => r.id + r.y).join() === 'c0,a40,d80' && of(last, 'c').cells[2] === '-', `${tag} rows settled at ${JSON.stringify(last)}`);
+  await page.focus('#tab-load');
+  await page.keyboard.press('ArrowLeft');
+  await adv(page, 1.5);
+  const back = await look();
+  check(back.view.now === 'agents' && back.stage.shown === 1 && back.load.shown === 0 && await ev(page, () => document.activeElement?.id === 'tab-agents'), `${tag} arrow key did not go back`);
+  await page.click('#gear');
+  await nap(page, 300);
+  await page.locator('[data-id="tg:streamer"]').click();
+  await nap(page, 300);
+  check(await ev(page, () => window.__office.usage().rows.length) === 0, `${tag} rows from before a settings change are kept`);
+  await ev(page, () => { window.__office.view('load'); });
+  await adv(page, 1.5);
+  const air = (await ev(page, () => window.__office.usage())).rows;
+  check(air.length === 10 && air.every((r) => r.name === 'Off air' && !/dashboard|gateway|infra|docs/.test(r.what)), `${tag} streamer mode rows ${air.map((r) => r.name + ' ' + r.what)}`);
+  check(errors.length === 0, `${tag} tabs console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+
 const liveJob = async () => {
   const home = mkdtempSync(join(tmpdir(), 'so-live-'));
   const fx = makeFixture(home);
@@ -1812,6 +1910,8 @@ add('gone', ['server'], goneJob, true);
 add('check-in', ['server'], checkInJob, true);
 add('permissions', ['server'], permissionJob, true);
 add('live', ['live'], liveJob, true);
+add('load', ['load', 'server'], loadJob, true);
+for (const dpr of [1, 2]) for (const [w, h] of [[1720, 1000], [1280, 720], [390, 844]]) add(`tabs ${w}x${dpr}`, ['load', 'ui'], () => tabsRun(w, h, dpr, `t${w}x${dpr}`), dpr === 1);
 add('leave l1280', ['leave', 'ui'], () => leaveCheck(1280, 720, 'l1280'), true);
 add('leave l390', ['leave', 'ui'], () => leaveCheck(390, 844, 'l390'));
 for (const dpr of [1, 2]) for (const [w, h] of SIZES) add(`demo ${w}x${dpr}`, ['demo'], () => runDemo(w, h, dpr, `d${w}x${dpr}`), dpr === 1 && w === 1280);
