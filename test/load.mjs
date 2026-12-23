@@ -98,9 +98,9 @@ function machine(steps, folders = {}, usage = new Array(), overrides = {}) {
     readStarters: async (pids) => new Map(pids.map((p) => [p, { uuid: '', local: '' }])),
     ...overrides,
   });
-  const next = async (sessions, wait = 4000) => {
+  const next = async (sessions, wait = 4000, hosts = new Map()) => {
     now += wait;
-    const reading = await read(sessions);
+    const reading = await read(sessions, hosts);
     await new Promise((resolve) => setImmediate(resolve));
     return reading;
   };
@@ -132,6 +132,16 @@ test('a process on its own counts for the session that started it, wherever it r
   const { groups } = await m.next(sessions);
   assert.deepEqual(['one', 'two', 'local_3'].map((owner) => groups.get(owner)?.processes), [4, 1, 1]);
   assert.equal(groups.size, 3);
+});
+
+test('processes of one closed session share a row, also when some carry only one of its ids', async () => {
+  const all = [row(60, 1, 0, 50, '0:01.00', 'node server.mjs'), row(70, 1, 0, 50, '0:01.00', 'node watcher.mjs')];
+  const starters = new Map([[60, { uuid: 'three', local: 'local_3' }], [70, { uuid: 'three', local: '' }]]);
+  const m = machine([all], {}, [], { readStarters: async () => starters });
+  const hosts = new Map([['three', 'local_3']]);
+  await m.next([], 4000, hosts);
+  const { groups } = await m.next([], 4000, hosts);
+  assert.deepEqual([...groups].map(([owner, found]) => [owner, found.processes]), [['local_3', 2]]);
 });
 
 test('the session that started a process is read from its environment', async () => {

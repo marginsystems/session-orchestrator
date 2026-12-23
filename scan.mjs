@@ -392,8 +392,9 @@ const readLoad = loadReader();
 
 async function currentLoad() {
   const live = liveSessions();
-  const reading = await readLoad([...live.values()]);
-  return loadView({ reading, live, desktop: desktopSessions(), seats: seatsNow, settings, anonymize: anonymizing() });
+  const desktop = desktopSessions();
+  const reading = await readLoad([...live.values()], new Map([...desktop.values()].map((r) => [r.cli, r.local])));
+  return loadView({ reading, live, desktop, seats: seatsNow, settings, anonymize: anonymizing() });
 }
 
 const PROBE_MS = 5000;
