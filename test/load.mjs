@@ -1,10 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { kindLabel, kindOf, programName } from '../lib/activity.mjs';
 import { cpuPercent, loadReader, ownerByFolder, ownersByTree, parseProcesses, readStarters } from '../lib/processes.mjs';
 import { loadText, loadView } from '../lib/load.mjs';
-import { roomId } from '../lib/sessions.mjs';
+import { sidebarSections } from '../lib/sections.mjs';
+import { desktopSessions, roomId } from '../lib/sessions.mjs';
 
 const GB = 1024 ** 3, MB = 1024 ** 2;
 const ME = 501;
@@ -305,6 +309,38 @@ test('streamer mode shows sessions of ticked sidebars and only the sidebar name 
   ]);
   const text = JSON.stringify(seen) + loadText(seen, 10);
   for (const secret of ['Import', 'guide', 'python3', 'Shared', 'Thinking', '/work']) assert.ok(!text.includes(secret), secret);
+});
+
+test('a session filed into a sidebar section goes by that section, not by the folder it was started in', () => {
+  const sections = new Map([['local_tests', 'Desktop app']]);
+  assert.deepEqual(view({}, { sections }).sessions.slice(0, 2).map((s) => [s.name, s.project]), [['Fix the "login" test', 'Desktop app'], ['Import data', 'docs']]);
+  assert.deepEqual(view({ streamer: true }, { sections }).sessions.slice(0, 2).map((s) => [s.name, s.project]), [['Desktop app', ''], ['docs', '']]);
+  assert.ok(!JSON.stringify(view({}, { sections, anonymize: true })).includes('Desktop app'));
+});
+
+test('sections are read for the account in use, and a broken settings file keeps the last ones', () => {
+  const root = mkdtempSync(join(tmpdir(), 'so-sections-'));
+  const file = join(root, 'config.json');
+  const save = (scopes) => writeFileSync(file, JSON.stringify({ preferences: { epitaxyPrefs: { 'dframe-group-scopes': scopes } } }));
+  const session = (account, last) => {
+    mkdirSync(join(root, 'sessions', account, 'org'), { recursive: true });
+    for (const id of ['local_one', 'local_two', 'local_three']) writeFileSync(join(root, 'sessions', account, 'org', id + '.json'), JSON.stringify({ sessionId: id, cliSessionId: id + '-cli', cwd: '/work/app', title: id, lastActivityAt: last }));
+  };
+  try {
+    session('old', 1);
+    session('new', 2);
+    save({
+      'old/org': { groups: [{ id: 'g1', name: 'Before' }], assignments: { 'code:local_one': 'g1', 'code:local_two': 'g1' } },
+      'new/org': { groups: [{ id: 'g2', name: ' Desktop app ' }], assignments: { 'code:local_one': 'g2', 'code:local_three': 'deleted' } },
+    });
+    const desktop = desktopSessions(join(root, 'sessions'));
+    assert.deepEqual([...sidebarSections(desktop, file)], [['local_one', 'Desktop app']]);
+    writeFileSync(file, '{');
+    assert.deepEqual([...sidebarSections(desktop, file)], [['local_one', 'Desktop app']]);
+    assert.equal(sidebarSections(desktop, join(root, 'missing.json')).size, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('in streamer mode a sidebar nobody ticked is hidden', () => {

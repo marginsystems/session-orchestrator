@@ -16,6 +16,7 @@ import { DASHBOARD_LOG, installDashboard, keepDashboardCurrent, uninstallDashboa
 import { roster } from './lib/roster.mjs';
 import { loadReader } from './lib/processes.mjs';
 import { loadText, loadView } from './lib/load.mjs';
+import { sidebarSections } from './lib/sections.mjs';
 import { contextWindow } from './lib/context.mjs';
 import { readSeen, markSeen, pickNext, isDropped } from './lib/seen.mjs';
 import { rewriteShared } from './lib/shared-file.mjs';
@@ -402,7 +403,7 @@ async function currentLoad() {
   const live = liveSessions();
   const desktop = desktopSessions();
   const reading = await readLoad([...live.values()], new Map([...desktop.values()].map((r) => [r.cli, r.local])));
-  return loadView({ reading, live, desktop, leftovers: shownLeftovers.recent(), seats: seatsNow, settings, anonymize: anonymizing() });
+  return loadView({ reading, live, desktop, sections: sidebarSections(desktop), leftovers: shownLeftovers.recent(), seats: seatsNow, settings, anonymize: anonymizing() });
 }
 
 const PROBE_MS = 5000;
