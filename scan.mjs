@@ -56,7 +56,6 @@ const SLEEPY_MS = 30 * 60 * 1000;
 const EVENT_MS = 10 * 60 * 1000;
 const HEAD_BYTES = 128 * 1024;
 const MAX_PER_ROOM = 24;
-const MAX_ROOMS = 12;
 
 const NAMES = [
   'Fern', 'Moss', 'Juniper', 'Pebble', 'Sage', 'Wren', 'Basil', 'Cedar', 'Clover', 'Ash', 'Willow', 'Hazel',
@@ -286,20 +285,24 @@ function scanFull(now = Date.now(), queueSource) {
   const queued = queueFile.uuids;
   const streaming = settings.streamer;
   const air = onAirRooms();
-  const first = [focusUuid, ...queued].map((u) => found.find((s) => s.uuid === u)).filter((s) => s !== undefined);
-  const candidates = [...new Set([...first, ...found])];
+  const queuedFirst = found.filter((s) => queued.includes(s.uuid)).sort((a, b) => queued.indexOf(a.uuid) - queued.indexOf(b.uuid));
+  const projects = new Set();
+  const newest = found.filter((s) => {
+    const { cwd } = analyzeCached(s.p, s.st);
+    if (!cwd || projects.has(roomRoot(cwd))) return false;
+    projects.add(roomRoot(cwd));
+    return true;
+  });
+  const candidates = [...new Set([...found.filter((s) => s.uuid === focusUuid), ...newest, ...queuedFirst, ...found])];
   for (const s of candidates) {
-    if (picked.length >= OPTS.max) break;
     const info = analyzeCached(s.p, s.st);
     if (!info.cwd) continue;
     const root = roomRoot(info.cwd);
     let room = rooms.get(root);
     if (!room) {
-      if (rooms.size >= MAX_ROOMS) continue;
       room = { root, count: 0, id: roomId(root) };
       rooms.set(root, room);
-    }
-    if (room.count >= MAX_PER_ROOM) continue;
+    } else if (picked.length >= OPTS.max || room.count >= MAX_PER_ROOM) continue;
     room.count++;
     picked.push({ ...s, info, room });
   }

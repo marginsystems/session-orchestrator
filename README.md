@@ -68,7 +68,7 @@ node scan.mjs --install       # macOS: starts the server at login and cleans up 
 node scan.mjs --uninstall     # undoes --install
 ```
 
-Flags: `--port <n>`, `--anonymize-rooms` (rooms become Room A, B, C, for screen recordings), `--show-titles` (shows session titles as name tags above the critters), `--max <n>` (agent cap, default 80; at most 24 agents per room and 12 rooms), `--rest-after <seconds>` (the server stops following the sessions for the page when no page has asked for that long, default 60, and starts again with the next request; the clean-up goes on), `--clean-up` (see [Clean-up](#clean-up)).
+Flags: `--port <n>`, `--anonymize-rooms` (rooms become Room A, B, C, for screen recordings), `--show-titles` (shows session titles as name tags above the critters), `--max <n>` (agent cap, default 80; every project keeps its newest session, also above the cap, and a room holds at most 24 agents), `--rest-after <seconds>` (the server stops following the sessions for the page when no page has asked for that long, default 60, and starts again with the next request; the clean-up goes on), `--clean-up` (see [Clean-up](#clean-up)).
 
 Floors are named after the GitHub repository, or the folder when there is no remote. Sessions started without a folder share one floor, `No folder`. Session titles are hidden unless you opt in.
 
@@ -246,7 +246,7 @@ Sessions are the ones your Claude Code sidebar lists: when the Claude desktop ap
 
 - Tested on macOS only. Transcripts are read from `~/.claude/projects` on any OS, but the Claude desktop app session metadata is read from `~/Library/Application Support/Claude`, so on Linux and Windows cross-session senders show as visitors, `local_...` ids in `focus.json` do not resolve, and session titles are unavailable.
 - `local_...` session ids exist only for sessions started in the Claude desktop app. For a terminal session, write its transcript uuid to `focus.json` instead.
-- At most 80 agents, 24 per floor and 12 floors are shown (`--max` raises the agent cap only). Without the desktop app's session metadata, only transcripts changed in the last 7 days count.
+- At most 80 agents and 24 per floor are shown (`--max` raises the agent cap). Every project keeps a floor with its newest session, also above that cap. Without the desktop app's session metadata, only transcripts changed in the last 7 days count.
 - The office is a browser tab on `127.0.0.1:7777`; `/office` always uses that port. There is no in-app pane yet.
 - No sound yet.
 - The Slack bridge does not see thread replies written while the computer was asleep, and it cannot tell two running sessions with the same name apart, so it does not message those.

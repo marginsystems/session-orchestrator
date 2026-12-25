@@ -200,6 +200,38 @@ test('sessions without a folder share one floor', () => {
   assert.equal(roomLabel(root), 'No folder');
 });
 
+test('every project with an open session has a floor, also above the agent cap', () => {
+  const home = scratch();
+  const desktop = join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', 'account', 'org');
+  mkdirSync(desktop, { recursive: true });
+  const projects = Array.from({ length: 15 }, (_, n) => 'project-' + String(n).padStart(2, '0'));
+  const add = (id, name, minutes, folderSaid = true) => {
+    const cwd = '/work/' + name, dir = join(home, '.claude', 'projects', '-work-' + name), file = join(dir, `uuid-${id}.jsonl`), at = new Date(Date.now() - minutes * 60000);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(desktop, `local_${id}.json`), JSON.stringify({ sessionId: 'local_' + id, cliSessionId: 'uuid-' + id, cwd, title: id, lastActivityAt: at.getTime() }));
+    writeFileSync(file, JSON.stringify({ type: 'user', ...(folderSaid ? { cwd } : {}), timestamp: at.toISOString(), message: { role: 'user', content: 'go' } }) + '\n');
+    utimesSync(file, at, at);
+  };
+  for (let n = 0; n < 10; n++) add('busy-' + n, projects[0], 10 + n);
+  projects.slice(1).forEach((name, n) => add(name, name, 60 + n));
+  add('no-folder-yet', projects[14], 1, false);
+  const scan = (...args) => JSON.parse(execFileSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '..', 'scan.mjs'), '--once', '--json', '--show-titles', ...args], { env: { ...process.env, HOME: home }, encoding: 'utf8' }));
+  const all = scan(), capped = scan('--max', '18'), tight = scan('--max', '10');
+  assert.deepEqual(all.rooms.map((r) => r.label), projects);
+  assert.equal(all.agents.length, 24);
+  assert.deepEqual(capped.rooms.map((r) => r.label), projects);
+  assert.deepEqual(capped.agents.map((a) => a.title), ['busy-0', 'busy-1', 'busy-2', 'busy-3', ...projects.slice(1)]);
+  assert.deepEqual(tight.rooms.map((r) => r.label), projects);
+  assert.deepEqual(tight.agents.map((a) => a.title), ['busy-0', ...projects.slice(1)]);
+  const queued = Array.from({ length: 24 }, (_, n) => 'queued-' + n);
+  queued.forEach((id, n) => add(id, projects[0], 200 + n));
+  mkdirSync(join(home, '.session-orchestrator'), { recursive: true });
+  writeFileSync(join(home, '.session-orchestrator', 'queue.json'), JSON.stringify({ at: new Date().toISOString(), items: queued.map((id) => ({ sessionId: 'local_' + id })) }));
+  const full = scan();
+  assert.equal(full.queueSize, 24);
+  assert.deepEqual(full.agents.map((a) => a.title), ['busy-0', ...projects.slice(1), ...queued.slice(0, 23)]);
+});
+
 test('the scanner takes state and queue from the live sessions', () => {
   const home = scratch();
   const desktop = join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', 'account', 'org');
